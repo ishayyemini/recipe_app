@@ -24,6 +24,9 @@ import kotlinx.coroutines.launch
 
 /** Holds the app-wide singletons. Simple manual dependency injection. */
 class AppContainer(app: Application) {
+    /** For work that must finish even when the screen that started it closes (e.g. saving settings). */
+    val appScope = CoroutineScope(SupervisorJob())
+
     val database = AppDatabase.create(app)
     val inventoryDao = database.inventoryDao()
     val mealDao = database.mealDao()
@@ -41,14 +44,12 @@ class ShelfLifeApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob())
-
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
 
         // Keep the frozen-fruit reminder in step with its settings.
-        appScope.launch {
+        container.appScope.launch {
             container.settings.settings
                 .map { it.fruitReminderEnabled to it.fruitReminderHour }
                 .distinctUntilChanged()

@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -94,8 +96,10 @@ class SettingsRepository(private val context: Context) {
         geminiModel = this[Keys.model]?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_MODEL,
     )
 
-    /** Changes some settings, keeping the rest as they are. */
-    suspend fun update(change: (AppSettings) -> AppSettings) = save(change(settings.first()))
+    private val updates = Mutex()
+
+    /** Changes some settings, keeping the rest as they are. One at a time, so quick edits can't overwrite each other. */
+    suspend fun update(change: (AppSettings) -> AppSettings) = updates.withLock { save(change(settings.first())) }
 
     suspend fun save(s: AppSettings) {
         context.dataStore.edit { p ->

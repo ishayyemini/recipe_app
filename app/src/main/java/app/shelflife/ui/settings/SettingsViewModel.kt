@@ -11,12 +11,22 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.shelflife.data.settings.AppSettings
 import app.shelflife.data.settings.SettingsRepository
 import app.shelflife.ui.container
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 
-/** Editable copy of the settings; written back when the user taps Save. */
-class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
+/** Editable copy of the settings, saved automatically shortly after each change and when leaving. */
+@OptIn(FlowPreview::class)
+class SettingsViewModel(private val repo: SettingsRepository, private val appScope: CoroutineScope) : ViewModel() {
+    /** True while a change hasn't been written yet. */
+    private var pending = false
+
     var loaded by mutableStateOf(false)
         private set
     var calories by mutableStateOf("")
@@ -50,7 +60,19 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
             apiKey = s.geminiApiKey
             model = s.geminiModel
             loaded = true
+
+            // Every field is read here, so any edit emits; wait for a pause in typing before saving.
+            snapshotFlow { listOf(calories, protein, soonDays, rules.toList(), planDays, cookingDays, noCookDinner,
+                groceryDay, fruitReminder, reminderHour, fruitLowGrams, apiKey, model) }
+                .drop(1)
+                .onEach { pending = true }
+                .debounce(500)
+                .collect { save() }
         }
+    }
+
+    override fun onCleared() {
+        if (pending) save()
     }
 
     fun addRule(text: String) {
@@ -62,14 +84,28 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
         rules.removeAt(index)
     }
 
-    /** Only what this screen shows changes; other settings (e.g. the shake's fruit) are kept. */
-    fun save() = viewModelScope.launch {
-        repo.update { current ->
+    /**
+     * Only what this screen shows changes; other settings (e.g. the shake's fruit) are kept.
+     * Runs in the app scope so it completes even if the screen is closing.
+     */
+    private fun save() {
+        pending = false
+        val edited = snapshot()
+        appScope.launch { repo.update(edited) }
+    }
+
+    /** The screen's values applied to [current], read now (not later, on another thread). */
+    private fun snapshot(): (AppSettings) -> AppSettings {
+        val calories = calories; val protein = protein; val soonDays = soonDays; val rules = rules.toList()
+        val planDays = planDays; val cookingDays = cookingDays; val noCookDinner = noCookDinner
+        val groceryDay = groceryDay; val fruitReminder = fruitReminder; val reminderHour = reminderHour
+        val fruitLowGrams = fruitLowGrams; val apiKey = apiKey; val model = model
+        return { current ->
             current.copy(
                 calorieTarget = calories.toIntOrNull()?.takeIf { it > 0 },
                 proteinTarget = protein.toIntOrNull()?.takeIf { it > 0 },
                 expiringSoonDays = soonDays.toIntOrNull()?.coerceIn(0, 30) ?: 3,
-                dietRules = rules.toList(),
+                dietRules = rules,
                 planDays = planDays.toIntOrNull()?.coerceIn(1, 7) ?: 4,
                 cookingDays = cookingDays,
                 noCookDinner = noCookDinner,
@@ -85,7 +121,7 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
 
     companion object {
         val Factory = viewModelFactory {
-            initializer { SettingsViewModel(container.settings) }
+            initializer { SettingsViewModel(container.settings, container.appScope) }
         }
     }
 }
