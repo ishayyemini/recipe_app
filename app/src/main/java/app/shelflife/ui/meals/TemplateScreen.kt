@@ -108,12 +108,14 @@ fun TemplateScreen(
                     leadingContent = { FoodThumb(ing.name) },
                     headlineContent = { Text(ing.name) },
                     supportingContent = {
-                        val amount = "${formatAmount(ing.quantity, ing.unit)}"
+                        val amount = formatAmount(ing.quantity, ing.unit)
                         val fruitVeg = ing.fiveADay?.takeIf { it > 0 }?.let { " · ${formatPortions(it)} of 5-a-day" } ?: ""
+                        val unmatched = if (ing.foodRef == null) " · not matched to a food" else ""
                         Text(
-                            if (ing.macrosMissing) "$amount · macros missing"
-                            else "$amount · ${formatMacros(ing.calories, ing.protein, ing.macrosEstimated)}$fruitVeg",
-                            color = if (ing.macrosMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (ing.macrosMissing) "$amount · macros missing$unmatched"
+                            else "$amount · ${formatMacros(ing.calories, ing.protein, ing.macrosEstimated)}$fruitVeg$unmatched",
+                            color = if (ing.macrosMissing || ing.foodRef == null) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
                     trailingContent = {
@@ -162,7 +164,7 @@ fun TemplateScreen(
                                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text(if (list.any { it.macrosMissing }) "Estimate missing macros" else "Estimate 5-a-day")
+                            Text("Match foods")
                         }
                     }
                 }
@@ -177,8 +179,7 @@ fun TemplateScreen(
             initialName = ing.name,
             initialQuantity = ing.quantity.takeIf { it > 0 },
             initialUnit = ing.unit,
-            initialCalories = ing.calories.takeUnless { isNew || ing.macrosMissing },
-            initialProtein = ing.protein.takeUnless { isNew || ing.macrosMissing },
+            initialFoodRef = ing.foodRef,
             onDismiss = { editing = null },
             onSave = { input -> vm.save(ing.takeUnless { isNew }, input) },
         )

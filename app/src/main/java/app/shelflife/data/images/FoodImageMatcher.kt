@@ -14,13 +14,15 @@ object FoodImageMatcher {
         "pita" to "pitta",
     )
 
+    private val synonymPatterns = synonyms.map { (from, to) -> Regex("\\b$from(e?s)?\\b") to to }
+
     private val fillers = setOf("in", "with", "and", "of", "the", "a")
 
     /** Name words without numbers, descriptors ("frozen") or filler words, after applying [synonyms]. */
     fun words(name: String): Set<String> {
         var n = " ${name.lowercase()} "
         // Plurals too: "bell peppers".
-        synonyms.forEach { (from, to) -> n = n.replace(Regex("\\b$from(e?s)?\\b"), to) }
+        synonymPatterns.forEach { (pattern, to) -> n = n.replace(pattern, to) }
         return InventoryMatcher.words(n) - fillers
     }
 

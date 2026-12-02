@@ -42,6 +42,11 @@ off, and (soon) plans your diet meals around it with Gemini.
   otherwise get your no-cook dinner. Review and swap dinners before saving. The Shopping tab lists what
   to buy on the trip and any minimarket top-ups. "Log dinner" on a planned day takes the whole pot out
   of the inventory and counts one portion.
+- **Food catalog**: every ingredient is a real food from USDA FoodData Central (bundled, offline),
+  Open Food Facts (packaged products, incl. Israeli ones; online) or your own custom foods. Calories,
+  protein and 5-a-day are calculated from it. Names are matched automatically; tap "Change" to search
+  all sources yourself, "Tweak macros" to make your own corrected copy, or create a custom food when
+  nothing fits. Your choices are remembered for that name everywhere.
 - **Frozen fruit reminder** (off by default): an evening notification when the fruit in the freezer
   drops below a weight you choose.
 - **Settings**: calorie and protein targets, free-text diet rules, the "use soon" window,

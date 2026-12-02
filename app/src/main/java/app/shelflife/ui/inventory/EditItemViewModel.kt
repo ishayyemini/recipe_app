@@ -39,6 +39,8 @@ class EditItemViewModel(
     var bestByEstimated by mutableStateOf(false)
     /** One container's size, in [Units.smallUnit] of [unit] (150 for 150 g). Blank = not packaged that way. */
     var packSize by mutableStateOf("")
+    /** The catalog food this is (FoodRef). */
+    var foodRef by mutableStateOf<String?>(null)
     val originalName get() = original?.originalName
     /** The saved name the photo belongs to; null for a brand-new item until it has one. */
     var photoName by mutableStateOf<String?>(null)
@@ -52,6 +54,7 @@ class EditItemViewModel(
                 unit = item.unit
                 location = item.location
                 packSize = packText(item)
+                foodRef = item.foodRef
             }
             loaded = true
         }
@@ -66,6 +69,7 @@ class EditItemViewModel(
                 bestBy = item.bestBy
                 bestByEstimated = item.bestByEstimated
                 packSize = packText(item)
+                foodRef = item.foodRef
             }
             loaded = true
         }
@@ -94,6 +98,7 @@ class EditItemViewModel(
                 bestByEstimated = bestByEstimated,
                 packSize = packSize.toDoubleOrNull()?.takeIf { it > 0 && Units.canHavePacks(unit) }
                     ?.let { Units.convert(it, Units.smallUnit(unit), unit) },
+                foodRef = foodRef,
             ),
         )
         onDone()

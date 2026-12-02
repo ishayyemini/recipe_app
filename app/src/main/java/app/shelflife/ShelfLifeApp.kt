@@ -2,6 +2,11 @@ package app.shelflife
 
 import android.app.Application
 import app.shelflife.data.db.AppDatabase
+import app.shelflife.data.food.FoodCatalog
+import app.shelflife.data.food.FoodLinker
+import app.shelflife.data.food.FoodMatcher
+import app.shelflife.data.food.OpenFoodFacts
+import app.shelflife.data.food.UsdaFoods
 import app.shelflife.data.gemini.GeminiClient
 import app.shelflife.data.gemini.MealEstimator
 import app.shelflife.data.gemini.MealPlanner
@@ -19,6 +24,7 @@ import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -34,10 +40,13 @@ class AppContainer(app: Application) {
     val settings = SettingsRepository(app)
     val gemini = GeminiClient(settings)
     val receiptParser = ReceiptParser(gemini)
-    val mealEstimator = MealEstimator(gemini)
     val foodImages = FoodImageRepository(app, database.foodImageDao())
+    val foods = FoodCatalog(UsdaFoods(app), database.myFoodDao(), OpenFoodFacts(foodImages.http))
+    val foodMatcher = FoodMatcher(foods, database.foodMatchDao(), gemini)
+    val mealEstimator = MealEstimator(gemini, foodMatcher)
+    val foodLinker = FoodLinker(foods, foodMatcher, inventoryDao, mealDao)
     val planDao = database.planDao()
-    val plans = PlanRepository(planDao, MealPlanner(gemini), settings, mealDao, inventoryDao)
+    val plans = PlanRepository(planDao, MealPlanner(gemini), settings, mealDao, inventoryDao, foodMatcher, foods)
 }
 
 class ShelfLifeApp : Application(), SingletonImageLoader.Factory {
@@ -54,6 +63,11 @@ class ShelfLifeApp : Application(), SingletonImageLoader.Factory {
                 .map { it.fruitReminderEnabled to it.fruitReminderHour }
                 .distinctUntilChanged()
                 .collect { (enabled, hour) -> FrozenFruitReminder.schedule(this@ShelfLifeApp, enabled, hour) }
+        }
+
+        // Link inventory and templates from before the food catalog to foods (needs Gemini for new names).
+        container.appScope.launch {
+            if (container.settings.settings.first().geminiApiKey.isNotBlank()) container.foodLinker.linkAll()
         }
     }
 

@@ -12,6 +12,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.shelflife.data.db.MealDao
 import app.shelflife.data.db.MealType
 import app.shelflife.data.db.TemplateIngredient
+import app.shelflife.data.food.FoodCatalog
+import app.shelflife.data.food.FoodLinker
 import app.shelflife.data.gemini.GeminiException
 import app.shelflife.data.gemini.IngredientAmount
 import app.shelflife.data.gemini.MealEstimator
@@ -26,8 +28,8 @@ import kotlinx.coroutines.launch
 /** True when the user hasn't entered macros and Gemini hasn't estimated them yet. */
 val TemplateIngredient.macrosMissing get() = calories == 0.0 && protein == 0.0 && !macrosEstimated
 
-/** Macros or the 5 A Day count still need a Gemini estimate. */
-val TemplateIngredient.needsEstimate get() = macrosMissing || fiveADayKind == null
+/** Not matched to a catalog food yet (or still missing numbers). */
+val TemplateIngredient.needsEstimate get() = foodRef == null || macrosMissing || fiveADayKind == null
 
 /** Edits a fixed meal's ingredients. Changes are saved straight away. */
 class TemplateViewModel(
@@ -35,6 +37,8 @@ class TemplateViewModel(
     private val dao: MealDao,
     private val estimator: MealEstimator,
     private val settings: SettingsRepository,
+    private val foods: FoodCatalog,
+    private val linker: FoodLinker,
 ) : ViewModel() {
     val meal = MealType.valueOf(savedState.get<String>("meal") ?: MealType.BREAKFAST.name)
 
@@ -62,46 +66,51 @@ class TemplateViewModel(
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** Saves an ingredient with its numbers calculated from the food it's matched to. */
     fun save(existing: TemplateIngredient?, input: IngredientInput) = viewModelScope.launch {
+        val food = foods.get(input.foodRef)
+        val n = food?.let { foods.nutrition(it, input.quantity, input.unit, input.gramsPerUnit) }
         val base = existing ?: TemplateIngredient(meal = meal, name = "", quantity = 1.0, unit = "g", calories = 0.0, protein = 0.0)
-        val updated = if (input.macrosEdited || existing == null) {
-            base.copy(calories = input.calories ?: 0.0, protein = input.protein ?: 0.0, macrosEstimated = false)
-        } else {
-            // Same food, new amount: scale the macros instead of throwing them away.
-            val scale = input.quantity / existing.quantity
-            base.copy(calories = base.calories * scale, protein = base.protein * scale)
-        }
-        // A different food needs a new 5 A Day estimate; the same food just scales with the amount.
-        val sameFood = existing != null && existing.name == input.name && existing.unit == input.unit
-        val fiveADay = if (sameFood) updated.fiveADay?.times(input.quantity / existing!!.quantity) else null
         dao.upsertIngredient(
-            updated.copy(
+            base.copy(
                 name = input.name,
                 quantity = input.quantity,
                 unit = input.unit,
-                fiveADayKind = if (sameFood) updated.fiveADayKind else null,
-                fiveADay = fiveADay,
+                foodRef = input.foodRef,
+                calories = n?.calories ?: 0.0,
+                protein = n?.protein ?: 0.0,
+                macrosEstimated = food?.estimated ?: false,
+                fiveADayKind = n?.fiveADayKind,
+                fiveADay = n?.fiveADay,
             ),
         )
     }
 
     fun delete(ingredient: TemplateIngredient) = viewModelScope.launch { dao.deleteIngredient(ingredient) }
 
-    /** Asks Gemini for the macros the user left blank. */
+    /**
+     * Links ingredients that aren't matched to a food yet (older ones). Ones that match nothing keep
+     * their numbers, or get Gemini's estimate if they have none; the screen marks them as unmatched.
+     */
     fun estimateMissing() {
-        val missing = ingredients.value.orEmpty().filter { it.needsEstimate }
-        if (missing.isEmpty() || estimating) return
+        val unlinked = ingredients.value.orEmpty().filter { it.needsEstimate }
+        if (unlinked.isEmpty() || estimating) return
         estimating = true
         viewModelScope.launch {
             try {
-                val macros = estimator.estimateMacros(missing.map { IngredientAmount(it.name, it.quantity, it.unit) })
-                dao.upsertIngredients(
-                    missing.zip(macros) { ing, m ->
-                        // Keep macros the user typed in; only fill what's missing.
-                        val withMacros = if (ing.macrosMissing) ing.copy(calories = m.calories, protein = m.protein, macrosEstimated = true) else ing
-                        withMacros.copy(fiveADayKind = m.fiveADayKind, fiveADay = m.fiveADay)
-                    },
-                )
+                val linked = linker.linkTemplate(unlinked)
+                val stillMissing = linked.filter { it.foodRef == null && (it.macrosMissing || it.fiveADayKind == null) }
+                val guesses = estimator.estimateMacros(stillMissing.map { IngredientAmount(it.name, it.quantity, it.unit) })
+                val guessed = stillMissing.zip(guesses).associate { (ing, m) ->
+                    ing.id to ing.copy(
+                        calories = if (ing.macrosMissing) m.calories else ing.calories,
+                        protein = if (ing.macrosMissing) m.protein else ing.protein,
+                        macrosEstimated = ing.macrosEstimated || ing.macrosMissing,
+                        fiveADayKind = m.fiveADayKind,
+                        fiveADay = m.fiveADay,
+                    )
+                }
+                dao.upsertIngredients(linked.map { guessed[it.id] ?: it })
             } catch (e: GeminiException) {
                 error = e.message
             } finally {
@@ -116,7 +125,10 @@ class TemplateViewModel(
 
     companion object {
         val Factory = viewModelFactory {
-            initializer { TemplateViewModel(createSavedStateHandle(), container.mealDao, container.mealEstimator, container.settings) }
+            initializer { TemplateViewModel(
+                    createSavedStateHandle(), container.mealDao, container.mealEstimator, container.settings,
+                    container.foods, container.foodLinker,
+                ) }
         }
     }
 }

@@ -35,6 +35,16 @@ the user's own Google AI Studio API key, entered in Settings.
 - `data/meals/`: `InventoryMatcher` (ingredient name → inventory item, unit conversion via
   `Units.convert`), `Batches` (same-name rows are batches; `take` spills over oldest-first),
   `FrozenFruit` (freezer fruit stock), `MealRepository.logMeal` (log + deduct in one transaction).
+- `data/food/`: the food catalog. **Every ingredient links to a catalog food** (`foodRef`: "usda:123" or
+  "my:4") and its calories/protein/5 A Day are *calculated* from it (`calculateNutrition`), never typed per line.
+  - `UsdaFoods`: USDA SR Legacy + FNDDS (public domain), trimmed to `app/src/main/assets/usda_foods.tsv`
+    by `tools/build_usda_foods.py` (which also assigns each food's 5 A Day kind), indexed in memory.
+  - `MyFood` (`my_foods` table): custom foods (incl. "tweaked" copies) and Open Food Facts products saved when picked.
+  - `OpenFoodFacts`: online search of packaged products (Israeli ones too, Hebrew works).
+  - `FoodMatcher`: name -> food. Gemini only picks among offline search results; the choice is cached in
+    `food_matches`, and a user's own pick (`remember`) always wins. `FoodLinker` links older data at startup.
+  - Gemini estimates are only a fallback for items that match nothing, and are shown with `~`.
+  - UI: `ui/food/` (`FoodMatchRow` in every ingredient editor, `FoodPickerSheet`, `CustomFoodDialog`).
 - `data/images/`: `FoodImageRepository` finds real food photos (TheMealDB ingredient images, then a
   title-checked Wikipedia thumbnail), cached per name in the `food_images` table. The user can pick
   another (`options`: TheMealDB + Wikipedia + Wikimedia Commons) via `ui/common/PhotoPickerSheet`;
@@ -96,4 +106,4 @@ the user's own Google AI Studio API key, entered in Settings.
 ## Status note
 
 The project builds and the unit tests pass from the CLI. No emulator/device has been available to
-Claude, so UI flows are compile-checked only. Room schema is at version 4 (v1→…→v4 are `AutoMigration`s).
+Claude, so UI flows are compile-checked only. Room schema is at version 7 (v1→…→v7 are `AutoMigration`s; v7 drops `food_links`).

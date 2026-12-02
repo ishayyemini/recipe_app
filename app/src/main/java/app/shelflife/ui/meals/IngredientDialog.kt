@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,21 +25,28 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.shelflife.data.db.Units
+import app.shelflife.data.food.Nutrition
+import app.shelflife.data.meals.formatPortions
+import app.shelflife.ui.common.formatMacros
 import app.shelflife.ui.common.formatQuantity
-import kotlin.math.roundToInt
+import app.shelflife.ui.food.FoodMatchRow
+import app.shelflife.ui.food.appContainer
 
-/** What the user typed into [IngredientDialog]. Macros are null when left blank. */
+/** What the user entered in [IngredientDialog]: the amount, and the catalog food it is. */
 data class IngredientInput(
     val name: String,
     val quantity: Double,
     val unit: String,
-    val calories: Double?,
-    val protein: Double?,
-    /** False when the macro fields were left as they were, so the caller can rescale them to a new quantity. */
-    val macrosEdited: Boolean,
+    /** The matched catalog food (FoodRef); its nutrition is what counts. */
+    val foodRef: String,
+    /** Grams in one piece/pack when the match said so; null = the food's own default. */
+    val gramsPerUnit: Double?,
 )
 
-/** Add or edit one ingredient. Leave the macros blank to have Gemini estimate them. */
+/**
+ * Add or edit one ingredient. The name is matched to a catalog food automatically; the user can pick
+ * another, tweak its numbers into a food of their own, or create a custom food when nothing fits.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IngredientDialog(
@@ -47,19 +54,21 @@ fun IngredientDialog(
     initialName: String = "",
     initialQuantity: Double? = null,
     initialUnit: String = "g",
-    initialCalories: Double? = null,
-    initialProtein: Double? = null,
+    initialFoodRef: String? = null,
     onDismiss: () -> Unit,
     onSave: (IngredientInput) -> Unit,
 ) {
+    val container = appContainer()
     var name by remember { mutableStateOf(initialName) }
     var quantity by remember { mutableStateOf(initialQuantity?.let(::formatQuantity) ?: "") }
     var unit by remember { mutableStateOf(initialUnit) }
-    val startCalories = remember { initialCalories?.roundToInt()?.toString() ?: "" }
-    val startProtein = remember { initialProtein?.let { formatQuantity(Math.round(it * 10) / 10.0) } ?: "" }
-    var calories by remember { mutableStateOf(startCalories) }
-    var protein by remember { mutableStateOf(startProtein) }
+    var foodRef by remember { mutableStateOf(initialFoodRef) }
+    var gramsPerUnit by remember { mutableStateOf<Double?>(null) }
     val qty = quantity.toDoubleOrNull()?.takeIf { it > 0 }
+
+    val preview by produceState<Nutrition?>(null, foodRef, qty, unit, gramsPerUnit) {
+        value = container.foods.get(foodRef)?.let { food -> qty?.let { container.foods.nutrition(food, it, unit, gramsPerUnit) } }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -68,7 +77,14 @@ fun IngredientDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        // A different name is a different food: match it again.
+                        if (it.trim() != name.trim()) {
+                            foodRef = null
+                            gramsPerUnit = null
+                        }
+                        name = it
+                    },
                     label = { Text("Name") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -84,51 +100,38 @@ fun IngredientDialog(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Units.ALL.forEach { u ->
-                        FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u) })
+                        FilterChip(selected = unit == u, onClick = { unit = u; gramsPerUnit = null }, label = { Text(u) })
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = calories,
-                        onValueChange = { calories = it },
-                        label = { Text("Calories") },
-                        suffix = { Text("kcal") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                FoodMatchRow(
+                    name = name,
+                    unit = unit,
+                    foodRef = foodRef,
+                    onFood = { ref, grams ->
+                        foodRef = ref
+                        gramsPerUnit = grams
+                    },
+                )
+                val n = preview
+                when {
+                    n != null -> Text(
+                        "This amount: " + formatMacros(n.calories, n.protein, n.food.estimated) +
+                            if (n.fiveADay > 0) " · ${formatPortions(n.fiveADay)} of 5-a-day" else "",
+                        style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(
-                        value = protein,
-                        onValueChange = { protein = it },
-                        label = { Text("Protein") },
-                        suffix = { Text("g") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                    foodRef != null && qty != null -> Text(
+                        "Can't weigh \"${formatQuantity(qty)} $unit\" of this food. Use grams, or give the food a piece weight (Tweak macros).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
-                Text(
-                    "Macros are for the whole amount. Leave them blank and tap \"Estimate\" to let Gemini fill them in.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && qty != null,
+                enabled = name.isNotBlank() && qty != null && foodRef != null,
                 onClick = {
-                    val edited = calories != startCalories || protein != startProtein
-                    onSave(
-                        IngredientInput(
-                            name = name.trim(),
-                            quantity = qty ?: return@TextButton,
-                            unit = unit,
-                            calories = calories.toDoubleOrNull()?.coerceAtLeast(0.0),
-                            protein = protein.toDoubleOrNull()?.coerceAtLeast(0.0),
-                            macrosEdited = edited,
-                        ),
-                    )
+                    onSave(IngredientInput(name.trim(), qty ?: return@TextButton, unit, foodRef ?: return@TextButton, gramsPerUnit))
                     onDismiss()
                 },
             ) { Text("Save") }

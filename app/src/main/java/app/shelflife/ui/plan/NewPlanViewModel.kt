@@ -148,6 +148,11 @@ class NewPlanViewModel(
         draft = draft.map { if (it.date == date) it.withSnack(index, quantity) else it }
     }
 
+    /** Sets the catalog food of a dinner ingredient or snack, recalculating its numbers. */
+    fun changeFood(date: LocalDate, snack: Boolean, index: Int, ref: String) = viewModelScope.launch {
+        draft = draft.map { if (it.date == date) plans.withFood(it, snack, index, ref) else it }
+    }
+
     fun save(onDone: () -> Unit) = viewModelScope.launch {
         plans.save(request, draft)
         onDone()

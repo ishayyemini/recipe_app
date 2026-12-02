@@ -6,6 +6,9 @@ import app.shelflife.data.db.Units
 import app.shelflife.data.db.MealDao
 import app.shelflife.data.db.MealType
 import app.shelflife.data.db.TemplateIngredient
+import app.shelflife.data.food.FoodAmount
+import app.shelflife.data.food.FoodCatalog
+import app.shelflife.data.food.FoodMatcher
 import app.shelflife.data.gemini.DayTotal
 import app.shelflife.data.meals.FiveADay
 import app.shelflife.data.meals.FiveADayKind
@@ -112,7 +115,31 @@ class PlanRepository(
     private val settings: SettingsRepository,
     private val mealDao: MealDao,
     private val inventoryDao: InventoryDao,
+    private val foods: FoodMatcher,
+    private val catalog: FoodCatalog,
 ) {
+    /**
+     * Replaces Gemini's numbers with ones calculated from the matched catalog food wherever there is one,
+     * so the day totals (and everything checked against them) are right.
+     */
+    private suspend fun withRealNutrition(days: List<DayPlan>): List<DayPlan> {
+        val items = days.flatMap { day -> day.dinner.ingredients + day.snacks.map { it.toIngredient() } }
+        val resolved = foods.resolve(items.map { FoodAmount(it.name, it.quantity, it.unit) }).iterator()
+        fun fix(i: PlannedIngredient): PlannedIngredient {
+            val n = resolved.next() ?: return i
+            return i.copy(
+                calories = n.calories, protein = n.protein, fiveADayKind = n.fiveADayKind, fiveADay = n.fiveADay,
+                foodRef = n.food.ref, foodName = n.food.name,
+            )
+        }
+        return days.map { day ->
+            day.copy(
+                dinner = day.dinner.copy(ingredients = day.dinner.ingredients.map(::fix)),
+                snacks = day.snacks.map { fix(it.toIngredient()).toSnack(edited = it.edited) },
+            )
+        }
+    }
+
     /** Breakfast and the shake as the planner should count them, plus the user's settings and inventory. */
     suspend fun context(today: LocalDate = LocalDate.now()): PlanContext {
         val s = settings.settings.first()
@@ -174,20 +201,54 @@ class PlanRepository(
 
     suspend fun generate(request: PlanRequest): List<DayPlan> {
         val context = context()
-        val days = planner.topUp(request, context, planner.plan(request, context))
-        return snapToPacks(days, context.inventory)
+        val planned = withRealNutrition(planner.plan(request, context))
+        val fixed = withRealNutrition(planner.topUp(request, context, planned))
+        return snapToPacks(fixed, context.inventory)
     }
 
     suspend fun swap(request: PlanRequest, days: List<DayPlan>, date: LocalDate, hint: String): List<DayPlan> {
         val context = context()
-        val swapped = planner.topUp(request, context, planner.swap(request, context, days, date, hint))
-        return snapToPacks(swapped, context.inventory)
+        val swapped = withRealNutrition(planner.swap(request, context, days, date, hint))
+        val fixed = withRealNutrition(planner.topUp(request, context, swapped))
+        return snapToPacks(fixed, context.inventory)
+    }
+
+    /**
+     * [day] with dinner ingredient (or snack, if [snack]) [index] set to catalog food [ref], its numbers
+     * recalculated. The choice is remembered for that name, so future plans use it too.
+     */
+    suspend fun withFood(day: DayPlan, snack: Boolean, index: Int, ref: String): DayPlan {
+        val item = (if (snack) day.snacks.getOrNull(index)?.toIngredient() else day.dinner.ingredients.getOrNull(index)) ?: return day
+        foods.remember(item.name, item.unit, ref)
+        val food = catalog.get(ref) ?: return day
+        val n = catalog.nutrition(food, item.quantity, item.unit)
+        val updated = if (n == null) {
+            item.copy(foodRef = food.ref, foodName = food.name)
+        } else {
+            item.copy(
+                calories = n.calories, protein = n.protein, fiveADayKind = n.fiveADayKind, fiveADay = n.fiveADay,
+                foodRef = food.ref, foodName = food.name,
+            )
+        }
+        return if (snack) {
+            day.copy(snacks = day.snacks.mapIndexed { i, s -> if (i == index) updated.toSnack(edited = s.edited) else s })
+        } else {
+            day.copy(dinner = day.dinner.copy(ingredients = day.dinner.ingredients.mapIndexed { i, ing -> if (i == index) updated else ing }))
+        }
+    }
+
+    /** [withFood] for the saved plan. */
+    suspend fun changeSavedFood(dayId: Long, snack: Boolean, index: Int, ref: String) {
+        val row = dao.getDay(dayId) ?: return
+        val day = withFood(row.toDayPlan(), snack, index, ref)
+        dao.updateDays(listOf(PlanDay.of(row.planId, day.date, day.dinner, day.snacks).copy(id = row.id)))
     }
 
     /** Asks Gemini to fix the snacks Gemini chose on [date] (the user's own stay), if the day misses a target. */
     suspend fun rebalance(request: PlanRequest, days: List<DayPlan>, date: LocalDate): List<DayPlan> {
         val context = context()
-        return snapToPacks(planner.topUp(request, context, days, onlyDates = setOf(date)), context.inventory)
+        val fixed = withRealNutrition(planner.topUp(request, context, days, onlyDates = setOf(date)))
+        return snapToPacks(fixed, context.inventory)
     }
 
     /** Size of one container of [name] in [unit], if it's a packaged food in the inventory (for stepping amounts). */

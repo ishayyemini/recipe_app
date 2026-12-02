@@ -14,10 +14,13 @@ object InventoryMatcher {
         "raw", "pack", "natural", "whole", "large", "small", "mixed",
     )
 
+    /** Compiled once: this runs for every one of ~12,000 foods when searching. */
+    private val nonWord = Regex("[^\\p{L}\\p{N}]+")
+
     /** Lowercase words without numbers or descriptors, singularised: "Rolled oats 1kg" -> {rolled, oat}. */
     fun words(name: String): Set<String> =
         name.lowercase()
-            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .split(nonWord)
             .filter { it.isNotEmpty() && it.none(Char::isDigit) }
             .map(::singular)
             .filter { it !in descriptors }

@@ -1,6 +1,8 @@
 package app.shelflife.data.gemini
 
 import app.shelflife.ui.common.formatQuantity
+import app.shelflife.data.food.FoodAmount
+import app.shelflife.data.food.FoodMatcher
 import app.shelflife.data.meals.FiveADay
 import app.shelflife.data.meals.FiveADayKind
 import kotlinx.serialization.Serializable
@@ -11,8 +13,16 @@ data class IngredientAmount(val name: String, val quantity: Double, val unit: St
 
 data class Macros(val calories: Double, val protein: Double)
 
-/** Gemini's estimate for one ingredient amount: macros, and how it counts toward 5 A Day. */
-data class FoodEstimate(val calories: Double, val protein: Double, val fiveADayKind: FiveADayKind, val fiveADay: Double)
+/** Macros and 5 A Day for one ingredient amount: calculated from catalog food [foodRef] when matched, else Gemini's estimate. */
+data class FoodEstimate(
+    val calories: Double,
+    val protein: Double,
+    val fiveADayKind: FiveADayKind,
+    val fiveADay: Double,
+    val foodRef: String? = null,
+) {
+    val estimated get() = foodRef == null
+}
 
 /** A fruit Gemini saw in a blender photo. All numbers are estimates. */
 data class EstimatedFruit(val name: String, val grams: Double, val calories: Double, val protein: Double)
@@ -35,7 +45,7 @@ private data class FruitAnswer(val fruits: List<FruitItem> = emptyList())
 @Serializable
 private data class FruitItem(val name: String, val grams: Double = 0.0, val calories: Double = 0.0, val protein: Double = 0.0)
 
-class MealEstimator(private val gemini: GeminiClient) {
+class MealEstimator(private val gemini: GeminiClient, private val foods: FoodMatcher) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
     private val macrosSchema = Schema.obj(
@@ -61,8 +71,26 @@ class MealEstimator(private val gemini: GeminiClient) {
         ),
     )
 
-    /** Calories, protein and 5 A Day portions for each of [items], in the same order. */
+    /**
+     * Calories, protein and 5 A Day portions for each of [items], in the same order: calculated from
+     * the matched catalog food, estimated by Gemini for anything that doesn't match one.
+     */
     suspend fun estimateMacros(items: List<IngredientAmount>): List<FoodEstimate> {
+        if (items.isEmpty()) return emptyList()
+        val known = foods.resolve(items.map { FoodAmount(it.name, it.quantity, it.unit) })
+        val rest = items.indices.filter { known[it] == null }
+        val guessed = guessMacros(rest.map { items[it] }).iterator()
+        return items.indices.map { i ->
+            known[i]?.let { FoodEstimate(it.calories, it.protein, it.fiveADayKind, it.fiveADay, foodRef = it.food.ref) }
+                ?: guessed.next()
+        }
+    }
+
+    /** Gemini's estimate per 100 g of [name], to start a custom food from (marked as an estimate). */
+    suspend fun guessPer100g(name: String): FoodEstimate = guessMacros(listOf(IngredientAmount(name, 100.0, "g"))).single()
+
+    /** Gemini's own estimate, for foods that don't match anything in the catalog. */
+    private suspend fun guessMacros(items: List<IngredientAmount>): List<FoodEstimate> {
         if (items.isEmpty()) return emptyList()
         val list = items.mapIndexed { i, it -> "${i + 1}. ${it.name}: ${formatQuantity(it.quantity)} ${it.unit}" }
         val prompt = """

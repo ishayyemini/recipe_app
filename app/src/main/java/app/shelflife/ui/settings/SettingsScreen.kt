@@ -224,7 +224,7 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel(factory = SettingsViewModel
                 modifier = Modifier.padding(top = 8.dp),
             )
             Text(
-                "Food photos: TheMealDB (themealdb.com) and Wikipedia / Wikimedia Commons.",
+                "Nutrition data: USDA FoodData Central (public domain) and Open Food Facts (ODbL, openfoodfacts.org). Food photos: TheMealDB (themealdb.com) and Wikipedia / Wikimedia Commons.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

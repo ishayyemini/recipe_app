@@ -34,14 +34,19 @@ data class PlannedIngredient(
     val fiveADayKind: FiveADayKind = FiveADayKind.NONE,
     /** 5 A Day portions in [quantity] (before the daily caps). */
     val fiveADay: Double = 0.0,
+    /** The catalog food the numbers were calculated from (FoodRef); null when they're Gemini's estimate. */
+    val foodRef: String? = null,
+    val foodName: String? = null,
 )
 
 fun PlannedIngredient.scaled(factor: Double) =
     copy(quantity = quantity * factor, calories = calories * factor, protein = protein * factor, fiveADay = fiveADay * factor)
 
-fun PlannedSnack.toIngredient() = PlannedIngredient(name, quantity, unit, calories, protein, source, fiveADayKind, fiveADay)
+fun PlannedSnack.toIngredient() =
+    PlannedIngredient(name, quantity, unit, calories, protein, source, fiveADayKind, fiveADay, foodRef, foodName)
 
-fun PlannedIngredient.toSnack() = PlannedSnack(name, quantity, unit, calories, protein, source, fiveADayKind, fiveADay)
+fun PlannedIngredient.toSnack(edited: Boolean = false) =
+    PlannedSnack(name, quantity, unit, calories, protein, source, fiveADayKind, fiveADay, edited, foodRef, foodName)
 
 @Serializable
 data class PlannedDinner(
@@ -70,6 +75,9 @@ data class PlannedSnack(
     val fiveADay: Double = 0.0,
     /** The user set this amount themselves, so Gemini keeps it as it is. */
     val edited: Boolean = false,
+    /** The catalog food the numbers were calculated from (FoodRef); null when they're Gemini's estimate. */
+    val foodRef: String? = null,
+    val foodName: String? = null,
 ) {
     /** The same snack in a different amount, with macros and 5 A Day following; marked as the user's. */
     fun withQuantity(q: Double): PlannedSnack {

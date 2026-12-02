@@ -35,6 +35,8 @@ data class TemplateIngredient(
     /** How it counts toward 5 A Day, and its portions for [quantity]. Null until estimated. */
     val fiveADayKind: FiveADayKind? = null,
     val fiveADay: Double? = null,
+    /** The catalog food this is (FoodRef); its macros above are calculated from it. Null until matched. */
+    val foodRef: String? = null,
 )
 
 /** A meal eaten on [date], with its totals. Counts toward that day's targets. */

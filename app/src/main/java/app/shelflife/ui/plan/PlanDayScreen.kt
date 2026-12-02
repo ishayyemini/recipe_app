@@ -49,6 +49,7 @@ import app.shelflife.data.plan.PlanDao
 import app.shelflife.data.plan.PlanRepository
 import app.shelflife.data.plan.toDayPlan
 import app.shelflife.ui.common.formatDate
+import app.shelflife.ui.food.ChangeFoodFlow
 import app.shelflife.ui.container
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -87,6 +88,8 @@ class PlanDayViewModel(savedState: SavedStateHandle, dao: PlanDao, private val p
     }
 
     fun editSnack(index: Int, quantity: Double?) = viewModelScope.launch { plans.editSavedSnack(id, index, quantity) }
+
+    fun changeFood(snack: Boolean, index: Int, ref: String) = viewModelScope.launch { plans.changeSavedFood(id, snack, index, ref) }
 
     fun rebalance() {
         val s = state.value ?: return
@@ -139,6 +142,7 @@ fun PlanDayScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     var swapAsk by remember { mutableStateOf(false) }
     var editingSnack by remember { mutableStateOf<Int?>(null) }
+    var changingFood by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
 
     Scaffold(
         topBar = {
@@ -181,7 +185,7 @@ fun PlanDayScreen(
         ) {
             Text(s.day.dinner.title, style = MaterialTheme.typography.headlineSmall)
             vm.targets?.let { DayTotalLine(it, s.day, s.all) }
-            DinnerDetails(s.day, s.all, onEditSnack = { editingSnack = it })
+            DinnerDetails(s.day, s.all, onEditSnack = { editingSnack = it }, onChangeFood = { changingFood = false to it })
             if (s.day.snacks.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     s.day.snacks.forEachIndexed { i, snack ->
@@ -194,8 +198,18 @@ fun PlanDayScreen(
 
     editingSnack?.let { index ->
         state?.day?.snacks?.getOrNull(index)?.let { snack ->
-            SnackEditDialog(snack, onDismiss = { editingSnack = null }, onSave = { q -> vm.editSnack(index, q) })
+            SnackEditDialog(
+                snack,
+                onDismiss = { editingSnack = null },
+                onSave = { q -> vm.editSnack(index, q) },
+                onChangeFood = { changingFood = true to index },
+            )
         }
+    }
+    changingFood?.let { (snack, index) ->
+        val day = state?.day ?: return@let
+        val name = (if (snack) day.snacks.getOrNull(index)?.name else day.dinner.ingredients.getOrNull(index)?.name) ?: return@let
+        ChangeFoodFlow(name, onDismiss = { changingFood = null }, onChosen = { ref -> vm.changeFood(snack, index, ref) })
     }
     if (swapAsk) {
         state?.let { s -> SwapDialog(s.day.dinner.title, onDismiss = { swapAsk = false }, onSwap = vm::swap) }

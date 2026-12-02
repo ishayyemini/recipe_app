@@ -53,6 +53,7 @@ import app.shelflife.data.plan.DayPlan
 import app.shelflife.data.plan.Source
 import app.shelflife.ui.common.BestByDatePickerDialog
 import app.shelflife.ui.common.formatDate
+import app.shelflife.ui.food.ChangeFoodFlow
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,6 +224,8 @@ private fun ReviewContent(vm: NewPlanViewModel) {
     var open by remember { mutableStateOf<DayPlan?>(null) }
     var swapAsk by remember { mutableStateOf<DayPlan?>(null) }
     var editingSnack by remember { mutableStateOf<Pair<LocalDate, Int>?>(null) }
+    // (date, is a snack, index) of the item whose food is being chosen.
+    var changingFood by remember { mutableStateOf<Triple<LocalDate, Boolean, Int>?>(null) }
     val shopping = vm.shopping
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -272,13 +275,28 @@ private fun ReviewContent(vm: NewPlanViewModel) {
                 Text(formatDate(current.date), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(current.dinner.title, style = MaterialTheme.typography.titleLarge)
                 vm.targets?.let { DayTotalLine(it, current, vm.draft) }
-                DinnerDetails(current, vm.draft, onEditSnack = { i -> editingSnack = current.date to i })
+                DinnerDetails(
+                    current,
+                    vm.draft,
+                    onEditSnack = { i -> editingSnack = current.date to i },
+                    onChangeFood = { i -> changingFood = Triple(current.date, false, i) },
+                )
             }
         }
     }
     editingSnack?.let { (date, index) ->
         val snack = vm.draft.firstOrNull { it.date == date }?.snacks?.getOrNull(index) ?: return@let
-        SnackEditDialog(snack, onDismiss = { editingSnack = null }, onSave = { q -> vm.editSnack(date, index, q) })
+        SnackEditDialog(
+            snack,
+            onDismiss = { editingSnack = null },
+            onSave = { q -> vm.editSnack(date, index, q) },
+            onChangeFood = { changingFood = Triple(date, true, index) },
+        )
+    }
+    changingFood?.let { (date, snack, index) ->
+        val day = vm.draft.firstOrNull { it.date == date } ?: return@let
+        val name = (if (snack) day.snacks.getOrNull(index)?.name else day.dinner.ingredients.getOrNull(index)?.name) ?: return@let
+        ChangeFoodFlow(name, onDismiss = { changingFood = null }, onChosen = { ref -> vm.changeFood(date, snack, index, ref) })
     }
     swapAsk?.let { day ->
         SwapDialog(day.dinner.title, onDismiss = { swapAsk = null }, onSwap = { hint -> vm.swap(day.date, hint) })

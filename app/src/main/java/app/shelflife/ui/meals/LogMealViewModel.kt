@@ -17,6 +17,7 @@ import app.shelflife.data.db.InventoryItem
 import app.shelflife.data.db.MealDao
 import app.shelflife.data.db.MealLogEntry
 import app.shelflife.data.db.MealType
+import app.shelflife.data.food.FoodCatalog
 import app.shelflife.data.gemini.GeminiException
 import app.shelflife.data.gemini.IngredientAmount
 import app.shelflife.data.gemini.MealEstimator
@@ -56,14 +57,16 @@ data class LogLine(
     /** How it counts toward 5 A Day, and portions per 1 [unit]. Null until estimated. */
     val fiveADayKind: FiveADayKind? = null,
     val fiveADayPerUnit: Double? = null,
+    /** The catalog food it is (FoodRef); null = not matched yet, so its numbers are only an estimate. */
+    val foodRef: String? = null,
 ) {
     val qty get() = quantity.toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
     val macrosKnown get() = caloriesPerUnit != null && proteinPerUnit != null
     val calories get() = (caloriesPerUnit ?: 0.0) * qty
     val protein get() = (proteinPerUnit ?: 0.0) * qty
     val fiveADayPart get() = fiveADayKind?.let { FiveADayPart(it, (fiveADayPerUnit ?: 0.0) * qty) }
-    /** Macros or the 5 A Day count still need an estimate. */
-    val needsEstimate get() = !macrosKnown || fiveADayKind == null
+    /** Not matched to a food yet, or still missing numbers. */
+    val needsEstimate get() = foodRef == null || !macrosKnown || fiveADayKind == null
 }
 
 class LogMealViewModel(
@@ -73,6 +76,7 @@ class LogMealViewModel(
     private val repository: MealRepository,
     private val estimator: MealEstimator,
     private val planDao: PlanDao,
+    private val foods: FoodCatalog,
 ) : ViewModel() {
     val meal = MealType.valueOf(savedState.get<String>("meal") ?: MealType.SNACK.name)
     /** Logging a meal from the plan: its day's row id, and which snack (or -1 for dinner). */
@@ -120,6 +124,7 @@ class LogMealViewModel(
                         estimated = ing.macrosEstimated,
                         fiveADayKind = ing.fiveADayKind,
                         fiveADayPerUnit = ing.fiveADay?.div(ing.quantity),
+                        foodRef = ing.foodRef,
                     )
                 }
             }
@@ -164,10 +169,11 @@ class LogMealViewModel(
         unit = i.unit,
         caloriesPerUnit = i.calories / i.quantity,
         proteinPerUnit = i.protein / i.quantity,
-        estimated = true,
+        estimated = i.foodRef == null,
         match = match,
         fiveADayKind = i.fiveADayKind,
         fiveADayPerUnit = i.fiveADay / i.quantity,
+        foodRef = i.foodRef,
     )
 
     private fun addLine(
@@ -180,6 +186,7 @@ class LogMealViewModel(
         match: Boolean = true,
         fiveADayKind: FiveADayKind? = null,
         fiveADayPerUnit: Double? = null,
+        foodRef: String? = null,
     ) {
         lines.add(
             LogLine(
@@ -192,35 +199,51 @@ class LogMealViewModel(
                 estimated = estimated,
                 fiveADayKind = fiveADayKind,
                 fiveADayPerUnit = fiveADayPerUnit,
+                foodRef = foodRef,
                 itemId = if (match) InventoryMatcher.candidates(name, unit, inventory).firstOrNull()?.id else null,
             ),
         )
     }
 
-    fun add(input: IngredientInput) = addLine(
-        name = input.name,
-        quantity = input.quantity,
-        unit = input.unit,
-        caloriesPerUnit = input.calories?.div(input.quantity),
-        proteinPerUnit = input.protein?.div(input.quantity),
-        estimated = false,
-    )
-
-    /** Applies the dialog's edits to an existing line. Untouched macros keep their per-unit values. */
-    fun edit(key: Int, input: IngredientInput) = update(key) { line ->
-        val renamed = line.name != input.name || line.unit != input.unit
-        line.copy(
+    /** Per-unit numbers for [input], calculated from its food. */
+    private suspend fun perUnit(input: IngredientInput): LogLine {
+        val food = foods.get(input.foodRef)
+        val n = food?.let { foods.nutrition(it, input.quantity, input.unit, input.gramsPerUnit) }
+        return LogLine(
+            key = -1,
             name = input.name,
             quantity = formatQuantity(input.quantity),
             unit = input.unit,
-            caloriesPerUnit = if (input.macrosEdited) input.calories?.div(input.quantity) else line.caloriesPerUnit,
-            proteinPerUnit = if (input.macrosEdited) input.protein?.div(input.quantity) else line.proteinPerUnit,
-            estimated = if (input.macrosEdited) false else line.estimated,
-            itemId = if (renamed) InventoryMatcher.candidates(input.name, input.unit, inventory).firstOrNull()?.id else line.itemId,
-            // A different food needs a new 5 A Day estimate.
-            fiveADayKind = if (renamed) null else line.fiveADayKind,
-            fiveADayPerUnit = if (renamed) null else line.fiveADayPerUnit,
+            caloriesPerUnit = n?.calories?.div(input.quantity),
+            proteinPerUnit = n?.protein?.div(input.quantity),
+            estimated = food?.estimated ?: true,
+            fiveADayKind = n?.fiveADayKind,
+            fiveADayPerUnit = n?.fiveADay?.div(input.quantity),
+            foodRef = input.foodRef,
         )
+    }
+
+    fun add(input: IngredientInput) = viewModelScope.launch {
+        val line = perUnit(input)
+        lines.add(
+            line.copy(
+                key = nextKey++,
+                itemId = InventoryMatcher.candidates(input.name, input.unit, inventory).firstOrNull()?.id,
+            ),
+        )
+    }
+
+    /** Applies the dialog's edits to an existing line; its numbers come from the (possibly new) food. */
+    fun edit(key: Int, input: IngredientInput) = viewModelScope.launch {
+        val fresh = perUnit(input)
+        update(key) { line ->
+            val renamed = line.name != input.name || line.unit != input.unit
+            fresh.copy(
+                key = line.key,
+                itemId = if (renamed) InventoryMatcher.candidates(input.name, input.unit, inventory).firstOrNull()?.id else line.itemId,
+                manualAmount = line.manualAmount,
+            )
+        }
     }
 
     fun update(key: Int, change: (LogLine) -> LogLine) {
@@ -260,10 +283,10 @@ class LogMealViewModel(
             val estimates = estimator.estimateMacros(missing.map { IngredientAmount(it.name, it.qty, it.unit) })
             missing.zip(estimates).forEach { (line, m) ->
                 update(line.key) {
-                    // Macros the user typed in stay; only what's missing gets filled.
-                    val withMacros = if (it.macrosKnown) it
-                    else it.copy(caloriesPerUnit = m.calories / line.qty, proteinPerUnit = m.protein / line.qty, estimated = true)
-                    withMacros.copy(fiveADayKind = m.fiveADayKind, fiveADayPerUnit = m.fiveADay / line.qty)
+                    // A matched food's numbers replace any estimate; an unmatched line only fills what's missing.
+                    val withMacros = if (it.macrosKnown && m.foodRef == null) it
+                    else it.copy(caloriesPerUnit = m.calories / line.qty, proteinPerUnit = m.protein / line.qty, estimated = m.estimated)
+                    withMacros.copy(fiveADayKind = m.fiveADayKind, fiveADayPerUnit = m.fiveADay / line.qty, foodRef = m.foodRef ?: it.foodRef)
                 }
             }
         }
@@ -282,17 +305,22 @@ class LogMealViewModel(
             val freezerFruit = inventory.filter(FrozenFruit::isFrozenFruit).map { it.name }.distinct()
             val fruits = estimator.estimateBlenderFruit(photo, freezerFruit)
             if (fruits.isEmpty()) throw GeminiException("Gemini didn't see any fruit in that photo.")
-            fruits.forEach { f ->
+            // Gemini only judges how much fruit; its nutrition comes from the matched food where there is one.
+            val grams = fruits.map { it.grams.roundToInt().toDouble().coerceAtLeast(1.0) }
+            val known = estimator.estimateMacros(fruits.zip(grams) { f, g -> IngredientAmount(f.name, g, "g") })
+            fruits.forEachIndexed { i, f ->
+                val m = known[i].takeIf { it.foodRef != null }
                 addLine(
                     name = f.name,
-                    quantity = f.grams.roundToInt().toDouble().coerceAtLeast(1.0),
+                    quantity = grams[i],
                     unit = "g",
-                    caloriesPerUnit = f.calories / f.grams,
-                    proteinPerUnit = f.protein / f.grams,
-                    estimated = true,
+                    caloriesPerUnit = (m?.calories?.div(grams[i])) ?: (f.calories / f.grams),
+                    proteinPerUnit = (m?.protein?.div(grams[i])) ?: (f.protein / f.grams),
+                    estimated = m == null,
                     // Fruit by definition: 80 g is a portion.
                     fiveADayKind = FiveADayKind.FRUIT_VEG,
                     fiveADayPerUnit = 1 / 80.0,
+                    foodRef = m?.foodRef,
                 )
             }
         }
@@ -346,7 +374,7 @@ class LogMealViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val c = container
-                LogMealViewModel(createSavedStateHandle(), c.mealDao, c.inventoryDao, c.mealRepository, c.mealEstimator, c.planDao)
+                LogMealViewModel(createSavedStateHandle(), c.mealDao, c.inventoryDao, c.mealRepository, c.mealEstimator, c.planDao, c.foods)
             }
         }
     }

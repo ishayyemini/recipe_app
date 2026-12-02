@@ -147,7 +147,13 @@ fun DayCard(
 
 /** The full recipe: ingredients with where they come from, steps, and the day's snacks. */
 @Composable
-fun DinnerDetails(day: DayPlan, all: List<DayPlan>, onEditSnack: ((Int) -> Unit)? = null) {
+fun DinnerDetails(
+    day: DayPlan,
+    all: List<DayPlan>,
+    onEditSnack: ((Int) -> Unit)? = null,
+    /** Choose the catalog food of dinner ingredient #index. */
+    onChangeFood: ((Int) -> Unit)? = null,
+) {
     val dinner = day.dinner
     val source = if (dinner.type == DinnerType.LEFTOVERS) all.firstOrNull { it.date.toString() == dinner.leftoversFrom }?.dinner else null
     val portion = dinnerPortion(day, all)
@@ -172,13 +178,18 @@ fun DinnerDetails(day: DayPlan, all: List<DayPlan>, onEditSnack: ((Int) -> Unit)
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
-            dinner.ingredients.forEach { ing ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            dinner.ingredients.forEachIndexed { index, ing ->
+                Row(
+                    modifier = if (onChangeFood != null) Modifier.fillMaxWidth().clickable { onChangeFood(index) } else Modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     FoodThumb(ing.name, size = 36.dp)
                     Column(Modifier.weight(1f)) {
                         Text("${ing.name} · ${formatAmount(roundNicely(ing.quantity), ing.unit)}")
                         Text(
-                            formatMacros(ing.calories, ing.protein, estimated = true),
+                            formatMacros(ing.calories, ing.protein, estimated = ing.foodRef == null) +
+                                if (ing.foodRef == null) " · not matched, tap to choose" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -210,7 +221,7 @@ fun DinnerDetails(day: DayPlan, all: List<DayPlan>, onEditSnack: ((Int) -> Unit)
                     Column(Modifier.weight(1f)) {
                         Text("${snack.name} · ${formatAmount(roundNicely(snack.quantity), snack.unit)}" + if (snack.edited) " (your amount)" else "")
                         Text(
-                            formatMacros(snack.calories, snack.protein, estimated = true),
+                            formatMacros(snack.calories, snack.protein, estimated = snack.foodRef == null),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -270,7 +281,12 @@ fun SwapDialog(title: String, onDismiss: () -> Unit, onSwap: (hint: String) -> U
 
 /** Change a planned snack's amount (by whole containers for packaged foods), or remove it. */
 @Composable
-fun SnackEditDialog(snack: PlannedSnack, onDismiss: () -> Unit, onSave: (quantity: Double?) -> Unit) {
+fun SnackEditDialog(
+    snack: PlannedSnack,
+    onDismiss: () -> Unit,
+    onSave: (quantity: Double?) -> Unit,
+    onChangeFood: (() -> Unit)? = null,
+) {
     val plans = (LocalContext.current.applicationContext as ShelfLifeApp).container.plans
     val container by produceState<Double?>(null, snack) { value = plans.containerSize(snack.name, snack.unit) }
     var text by remember { mutableStateOf(formatQuantity(roundNicely(snack.quantity))) }
@@ -307,6 +323,17 @@ fun SnackEditDialog(snack: PlannedSnack, onDismiss: () -> Unit, onSave: (quantit
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (onChangeFood != null) {
+                    Text(
+                        "Food: " + (snack.foodName ?: "not matched to a food"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (snack.foodRef == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        onChangeFood()
+                        onDismiss()
+                    }) { Text("Change food") }
                 }
             }
         },

@@ -27,6 +27,8 @@ data class InventoryItem(
     val addedOn: LocalDate = LocalDate.now(),
     /** Size of one container in [unit] when it comes in several (12 yogurts of 150 g: 0.15 kg). Null = not packaged that way. */
     val packSize: Double? = null,
+    /** The catalog food this is (FoodRef), once matched. */
+    val foodRef: String? = null,
 )
 
 object Units {

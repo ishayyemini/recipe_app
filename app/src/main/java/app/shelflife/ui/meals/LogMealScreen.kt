@@ -149,7 +149,7 @@ fun LogMealScreen(
                     ActionButton("Add ingredient", Icons.Filled.Add, enabled = vm.working == null) { adding = true }
                     if (vm.meal == MealType.SHAKE) FruitPhotoButtons(vm)
                     if (vm.anyNeedsEstimate) {
-                        ActionButton(if (vm.anyMissing) "Estimate missing macros" else "Estimate 5-a-day", Icons.Filled.AutoAwesome, enabled = vm.working == null) {
+                        ActionButton("Match foods", Icons.Filled.AutoAwesome, enabled = vm.working == null) {
                             vm.estimateMissing()
                         }
                     }
@@ -186,8 +186,7 @@ fun LogMealScreen(
             initialName = line.name,
             initialQuantity = line.qty.takeIf { it > 0 },
             initialUnit = line.unit,
-            initialCalories = line.calories.takeIf { line.macrosKnown },
-            initialProtein = line.protein.takeIf { line.macrosKnown },
+            initialFoodRef = line.foodRef,
             onDismiss = { editingKey = null },
             onSave = { vm.edit(key, it) },
         )
@@ -211,9 +210,11 @@ private fun LineCard(line: LogLine, vm: LogMealViewModel, onEdit: () -> Unit) {
                 Column(Modifier.weight(1f).clickable(onClick = onEdit)) {
                     Text(line.name, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (line.macrosKnown) formatMacros(line.calories, line.protein, line.estimated) else "Macros missing",
+                        (if (line.macrosKnown) formatMacros(line.calories, line.protein, line.estimated) else "Macros missing") +
+                            if (line.foodRef == null) " · not matched to a food" else "",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (line.macrosKnown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        color = if (line.macrosKnown && line.foodRef != null) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
                     )
                 }
                 OutlinedTextField(

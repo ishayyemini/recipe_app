@@ -46,6 +46,7 @@ import app.shelflife.data.db.Units
 import app.shelflife.ui.common.BestByDatePickerDialog
 import app.shelflife.ui.common.FoodThumb
 import app.shelflife.ui.common.PhotoPickerSheet
+import app.shelflife.ui.food.FoodMatchRow
 import app.shelflife.ui.common.formatDate
 import java.time.LocalDate
 
@@ -93,7 +94,11 @@ fun EditItemScreen(
             }
             OutlinedTextField(
                 value = vm.name,
-                onValueChange = { vm.name = it },
+                onValueChange = {
+                    // A different name is a different food: match it again.
+                    if (it.trim() != vm.name.trim()) vm.foodRef = null
+                    vm.name = it
+                },
                 label = { Text("Name") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -102,6 +107,8 @@ fun EditItemScreen(
                 } else null,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            FoodMatchRow(name = vm.name, unit = vm.unit, foodRef = vm.foodRef, onFood = { ref, _ -> vm.foodRef = ref })
 
             OutlinedTextField(
                 value = vm.quantity,
