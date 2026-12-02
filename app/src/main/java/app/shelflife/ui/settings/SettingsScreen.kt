@@ -1,7 +1,14 @@
 package app.shelflife.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +23,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -35,16 +44,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.shelflife.ui.common.TopLevelInsets
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)) {
     val snackbar = remember { SnackbarHostState() }
@@ -113,9 +127,59 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel(factory = SettingsViewModel
             )
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle("Meal planner")
+            NumberField("Days per plan", vm.planDays, "days", Modifier.fillMaxWidth()) { vm.planDays = it.take(1) }
+            Text("Days you usually have time to cook", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                weekStartingSunday.forEach { day ->
+                    FilterChip(
+                        selected = day in vm.cookingDays,
+                        onClick = { vm.cookingDays = if (day in vm.cookingDays) vm.cookingDays - day else vm.cookingDays + day },
+                        label = { Text(day.short()) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = vm.noCookDinner,
+                onValueChange = { vm.noCookDinner = it },
+                label = { Text("Dinner when there's no time to cook") },
+                placeholder = { Text("e.g. Raw tofu block with seaweed") },
+                supportingText = { Text("Leave empty to let Gemini suggest something quick.") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Usual grocery trip", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = vm.groceryDay == null, onClick = { vm.groceryDay = null }, label = { Text("None") })
+                weekStartingSunday.forEach { day ->
+                    FilterChip(selected = vm.groceryDay == day, onClick = { vm.groceryDay = day }, label = { Text(day.short()) })
+                }
+            }
+            Text(
+                "These are only defaults: each new plan lets you change its days, cooking days and trip.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle("Inventory")
             NumberField("Show under \"Use soon\" when this many days are left", vm.soonDays, "days", Modifier.fillMaxWidth()) {
                 vm.soonDays = it
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle("Frozen fruit reminder")
+            FruitReminderSwitch(vm.fruitReminder) { vm.fruitReminder = it }
+            if (vm.fruitReminder) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    NumberField("Check at", vm.reminderHour, ":00", Modifier.weight(1f)) { vm.reminderHour = it.take(2) }
+                    NumberField("Remind below", vm.fruitLowGrams, "g", Modifier.weight(1f)) { vm.fruitLowGrams = it }
+                }
+                Text(
+                    "Counts fruit in the Freezer section of your inventory. Bags with no weight " +
+                        "(e.g. \"1 pack\" without \"800g\" in the name) count as not low.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -156,9 +220,41 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel(factory = SettingsViewModel
                     scope.launch { snackbar.showSnackbar("Settings saved") }
                 }) { Text("Save") }
             }
+            Text(
+                "Food photos: TheMealDB (themealdb.com) and Wikipedia / Wikimedia Commons.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
+
+/** Switch that asks for the notification permission (Android 13+) when turned on. */
+@Composable
+private fun FruitReminderSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        onChange(granted)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Evening reminder when shake fruit runs low",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = { on ->
+            val needsPermission = on && Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            if (needsPermission) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else onChange(on)
+        })
+    }
+}
+
+/** The Israeli week starts on Sunday. */
+private val weekStartingSunday = listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.filter { it != DayOfWeek.SUNDAY }
+
+private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.US)
 
 @Composable
 private fun SectionTitle(text: String) {

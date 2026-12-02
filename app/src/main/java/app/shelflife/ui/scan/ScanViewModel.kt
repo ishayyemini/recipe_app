@@ -33,6 +33,9 @@ data class ReviewRow(
     val bestBy: LocalDate?,
     /** False until the user picks the date themselves. */
     val dateConfirmed: Boolean = false,
+    /** One container's size in the receipt's unit (read from the receipt; edit it later on the item). */
+    val packSize: Double? = null,
+    val originalUnit: String = unit,
 )
 
 enum class ScanPhase { Capture, Reading, Review }
@@ -90,6 +93,7 @@ class ScanViewModel(
                             unit = l.unit,
                             location = l.location,
                             bestBy = l.bestBy,
+                            packSize = l.packSize,
                         )
                     },
                 )
@@ -130,6 +134,8 @@ class ScanViewModel(
                     bestBy = r.bestBy,
                     bestByEstimated = r.bestBy != null && !r.dateConfirmed,
                     addedOn = today,
+                    // Only valid while the unit is the one it was read in.
+                    packSize = r.packSize?.takeIf { r.unit == r.originalUnit },
                 )
             },
         )

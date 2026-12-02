@@ -29,6 +29,10 @@ import app.shelflife.AppContainer
 import app.shelflife.ShelfLifeApp
 import app.shelflife.ui.inventory.EditItemScreen
 import app.shelflife.ui.inventory.InventoryScreen
+import app.shelflife.ui.meals.LogMealScreen
+import app.shelflife.ui.meals.TemplateScreen
+import app.shelflife.ui.plan.NewPlanScreen
+import app.shelflife.ui.plan.PlanDayScreen
 import app.shelflife.ui.plan.PlanScreen
 import app.shelflife.ui.scan.ScanReceiptScreen
 import app.shelflife.ui.settings.SettingsScreen
@@ -39,7 +43,7 @@ val CreationExtras.container: AppContainer
 
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Inventory("inventory", "Inventory", Icons.Filled.Kitchen),
-    Plan("plan", "Meal plan", Icons.Filled.RestaurantMenu),
+    Plan("plan", "Meals", Icons.Filled.RestaurantMenu),
     Settings("settings", "Settings", Icons.Filled.Settings),
 }
 
@@ -82,19 +86,55 @@ fun AppNavigation() {
                 InventoryScreen(
                     onAddItem = { nav.navigate("item/0") },
                     onEditItem = { id -> nav.navigate("item/$id") },
+                    onAddBatch = { id -> nav.navigate("item/0?copyFrom=$id") },
                     onScanReceipt = { nav.navigate("scan") },
                 )
             }
-            composable(Tab.Plan.route) { PlanScreen() }
+            composable(Tab.Plan.route) {
+                PlanScreen(
+                    onLogMeal = { meal -> nav.navigate("log/${meal.name}") },
+                    onEditTemplate = { meal -> nav.navigate("template/${meal.name}") },
+                    onLogPlanned = { meal, dayId, snack -> nav.navigate("log/${meal.name}?planDay=$dayId&snack=$snack") },
+                    onOpenPlanDay = { id -> nav.navigate("plan/day/$id") },
+                    onNewPlan = { nav.navigate("plan/new") },
+                )
+            }
             composable(Tab.Settings.route) { SettingsScreen() }
             composable(
-                "item/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.LongType }),
+                // copyFrom: an existing item whose name, unit and place a new batch starts from.
+                "item/{id}?copyFrom={copyFrom}",
+                arguments = listOf(
+                    navArgument("id") { type = NavType.LongType },
+                    navArgument("copyFrom") { type = NavType.LongType; defaultValue = 0L },
+                ),
             ) {
                 EditItemScreen(onDone = { nav.popBackStack() })
             }
             composable("scan") {
                 ScanReceiptScreen(onDone = { nav.popBackStack() })
+            }
+            // {meal} is a MealType name.
+            // planDay/snack: log a meal from the plan (snack = -1 for its dinner).
+            composable(
+                "log/{meal}?planDay={planDay}&snack={snack}",
+                arguments = listOf(
+                    navArgument("planDay") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("snack") { type = NavType.IntType; defaultValue = -1 },
+                ),
+            ) {
+                LogMealScreen(onDone = { nav.popBackStack() })
+            }
+            composable("plan/new") {
+                NewPlanScreen(onDone = { nav.popBackStack() })
+            }
+            composable("plan/day/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+                PlanDayScreen(
+                    onBack = { nav.popBackStack() },
+                    onLog = { meal, dayId, snack -> nav.navigate("log/${meal.name}?planDay=$dayId&snack=$snack") },
+                )
+            }
+            composable("template/{meal}") {
+                TemplateScreen(onDone = { nav.popBackStack() })
             }
         }
     }

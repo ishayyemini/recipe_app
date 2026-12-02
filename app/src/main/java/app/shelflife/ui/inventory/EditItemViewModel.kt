@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.shelflife.data.db.InventoryDao
 import app.shelflife.data.db.InventoryItem
 import app.shelflife.data.db.StorageLocation
+import app.shelflife.data.db.Units
 import app.shelflife.ui.common.formatQuantity
 import app.shelflife.ui.container
 import kotlinx.coroutines.launch
@@ -23,9 +24,12 @@ class EditItemViewModel(
 ) : ViewModel() {
     private val id: Long = savedState["id"] ?: 0L
     val isNew = id == 0L
+    private val copyFrom: Long = savedState["copyFrom"] ?: 0L
+    /** Adding another batch of a food that's already in the inventory. */
+    val isNewBatch = isNew && copyFrom != 0L
     private var original: InventoryItem? = null
 
-    var loaded by mutableStateOf(isNew)
+    var loaded by mutableStateOf(isNew && !isNewBatch)
         private set
     var name by mutableStateOf("")
     var quantity by mutableStateOf("1")
@@ -33,22 +37,43 @@ class EditItemViewModel(
     var location by mutableStateOf(StorageLocation.FRIDGE)
     var bestBy by mutableStateOf<LocalDate?>(null)
     var bestByEstimated by mutableStateOf(false)
+    /** One container's size, in [Units.smallUnit] of [unit] (150 for 150 g). Blank = not packaged that way. */
+    var packSize by mutableStateOf("")
     val originalName get() = original?.originalName
+    /** The saved name the photo belongs to; null for a brand-new item until it has one. */
+    var photoName by mutableStateOf<String?>(null)
+        private set
 
     init {
+        if (isNewBatch) viewModelScope.launch {
+            dao.get(copyFrom)?.let { item ->
+                photoName = item.name
+                name = item.name
+                unit = item.unit
+                location = item.location
+                packSize = packText(item)
+            }
+            loaded = true
+        }
         if (!isNew) viewModelScope.launch {
             dao.get(id)?.let { item ->
                 original = item
+                photoName = item.name
                 name = item.name
                 quantity = formatQuantity(item.quantity)
                 unit = item.unit
                 location = item.location
                 bestBy = item.bestBy
                 bestByEstimated = item.bestByEstimated
+                packSize = packText(item)
             }
             loaded = true
         }
     }
+
+    private fun packText(item: InventoryItem) = item.packSize
+        ?.let { Units.convert(it, item.unit, Units.smallUnit(item.unit)) }
+        ?.let { formatQuantity(Math.round(it * 10) / 10.0) } ?: ""
 
     val canSave get() = name.isNotBlank() && (quantity.toDoubleOrNull() ?: 0.0) > 0
 
@@ -67,6 +92,8 @@ class EditItemViewModel(
                 location = location,
                 bestBy = bestBy,
                 bestByEstimated = bestByEstimated,
+                packSize = packSize.toDoubleOrNull()?.takeIf { it > 0 && Units.canHavePacks(unit) }
+                    ?.let { Units.convert(it, Units.smallUnit(unit), unit) },
             ),
         )
         onDone()

@@ -21,6 +21,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.math.roundToInt
 
 /** Insets for screens shown above the bottom navigation bar (which already handles the bottom inset). */
 val TopLevelInsets: WindowInsets
@@ -28,6 +29,10 @@ val TopLevelInsets: WindowInsets
 
 fun formatQuantity(q: Double): String =
     if (q == Math.floor(q)) q.toLong().toString() else String.format(java.util.Locale.US, "%.2f", q).trimEnd('0').trimEnd('.')
+
+/** "2 packs", "1 pack", "300 g": the amount with its unit, plural where English needs it. */
+fun formatAmount(q: Double, unit: String): String =
+    "${formatQuantity(q)} ${if (unit == "pack" && q != 1.0) "packs" else unit}"
 
 private val shortDate = DateTimeFormatter.ofPattern("EEE d MMM")
 
@@ -91,3 +96,7 @@ fun BestByDatePickerDialog(
         DatePicker(state = state)
     }
 }
+
+/** "~520 kcal · 32 g protein"; the "~" marks numbers that include a Gemini estimate. */
+fun formatMacros(calories: Double, protein: Double, estimated: Boolean): String =
+    (if (estimated) "~" else "") + "${calories.roundToInt()} kcal · ${protein.roundToInt()} g protein"

@@ -16,22 +16,48 @@ the user's own Google AI Studio API key, entered in Settings.
 
 ## Stack
 
-- Kotlin 2.0, Jetpack Compose + Material 3, Navigation Compose (string routes)
+- Kotlin 2.2, Jetpack Compose + Material 3, Navigation Compose (string routes)
 - Room (KSP) for data, schemas exported to `app/schemas/`
 - DataStore Preferences for settings (`SettingsRepository`)
 - OkHttp + kotlinx.serialization for Gemini (`GeminiClient`)
-- minSdk 26, compile/target SDK 35, JDK 17. Versions are in `gradle/libs.versions.toml`.
-- No Gradle wrapper jar is committed. Android Studio doesn't need it; run `gradle wrapper` for CLI builds.
+- AGP 9 (built-in Kotlin, so no `kotlin-android` plugin), Gradle 9.6, WorkManager for reminders, Coil 3 for images
+  (Coil is pinned to 3.3.0: newer releases need Kotlin 2.3+)
+- minSdk 26, compileSdk 37, targetSdk 35. Versions are in `gradle/libs.versions.toml`.
+- CLI build: `./gradlew assembleDebug testDebugUnitTest` with `JAVA_HOME` set to Android Studio's
+  bundled JDK (`~/Applications/Android Studio.app/Contents/jbr/Contents/Home`). The system Java is 8.
 
 ## Layout (`app/src/main/java/app/shelflife/`)
 
 - `ShelfLifeApp.kt`: `AppContainer` holds the singletons (manual DI). ViewModel factories reach
   it through the `CreationExtras.container` extension in `ui/AppNavigation.kt`.
 - `data/db/`: `InventoryItem` entity, `InventoryDao`, `AppDatabase` (LocalDate stored as epoch day).
-- `data/settings/`: `AppSettings` (targets, diet rules, Gemini key/model, "use soon" days).
+  `Meals.kt`: `MealType`, `TemplateIngredient` (fixed breakfast / shake base), `MealLogEntry`, `MealDao`.
+- `data/meals/`: `InventoryMatcher` (ingredient name → inventory item, unit conversion via
+  `Units.convert`), `Batches` (same-name rows are batches; `take` spills over oldest-first),
+  `FrozenFruit` (freezer fruit stock), `MealRepository.logMeal` (log + deduct in one transaction).
+- `data/images/`: `FoodImageRepository` finds real food photos (TheMealDB ingredient images, then a
+  title-checked Wikipedia thumbnail), cached per name in the `food_images` table. The user can pick
+  another (`options`: TheMealDB + Wikipedia + Wikimedia Commons) via `ui/common/PhotoPickerSheet`;
+  picks are stored with source "Chosen" and never overwritten. Shown via `ui/common/FoodThumb`
+  (Coil; the singleton `ImageLoader` in `ShelfLifeApp` shares the OkHttp client that sets a User-Agent).
+  No AI-generated images.
+- `data/plan/`: `MealPlan` / `PlanDay` (dinner + snacks stored as JSON) / `ShoppingCheck` + `PlanDao`;
+  `ShoppingList.build` derives the list from the plan (so swaps update it); `PlanRepository` builds the
+  planner context (targets minus breakfast and recent shakes, rules, inventory) and saves/swaps plans.
+  One plan at a time: a new plan replaces the old one.
+- `data/settings/`: `AppSettings` (targets, diet rules, Gemini key/model, "use soon" days, planner
+  defaults: days per plan, cooking weekdays, no-cook dinner, grocery weekday).
 - `data/gemini/`: `GeminiClient.generateJson(prompt, schema, images)` always requests JSON that
-  matches a schema built with the `Schema` helpers. `ReceiptParser` builds on it.
-- `ui/`: one package per screen (`inventory`, `scan`, `settings`, `plan`), each with a Screen and a ViewModel.
+  matches a schema built with the `Schema` helpers. `ReceiptParser`, `MealEstimator` (macros, blender-photo fruit) and `MealPlanner` build on it.
+  `MealPlanner` output goes through `PlanNormalizer` (leftovers must follow a cooking day, portions match
+  the evenings that eat them, nothing comes from a grocery trip before it happens). Write prompts with
+  `trimMargin()`: `trimIndent()` silently stops trimming once a multi-line value is interpolated.
+- `ui/`: one package per feature (`inventory`, `scan`, `settings`, `plan`, `meals`), each with Screens and ViewModels.
+  `plan/PlanScreen` is the Meals tab (Today | Plan | Shopping); `NewPlanScreen` sets up, drafts and
+  saves a plan; `PlanDayScreen` shows a recipe. `meals/` has the template editor and the log-meal screen,
+  which can also start from a planned dinner/snack (`log/{meal}?planDay=&snack=`).
+- `reminders/FrozenFruitReminder.kt`: daily WorkManager check, scheduled from `ShelfLifeApp` whenever its settings change.
+- Unit tests for the pure logic live in `app/src/test/`.
 - `util/ImageUtils.kt`: camera `FileProvider` URIs, plus downscaling/rotation before upload.
 
 ## Conventions
@@ -41,6 +67,8 @@ the user's own Google AI Studio API key, entered in Settings.
   into every planning prompt.
 - AI output is always shown for user review before it's saved, and estimates are marked as
   estimates (e.g. `bestByEstimated`, shown with `~`).
+- **Batches**: never merge inventory rows. Each purchase keeps its own row and date; the UI groups rows
+  by name + location (`FoodGroup`) and always uses the oldest batch first.
 - **Room schema changes need a version bump and a migration.** Don't use destructive
   migration: the user keeps a real inventory in the app.
 - Units are limited to `Units.ALL` (pcs, g, kg, ml, l, pack).
@@ -58,11 +86,11 @@ the user's own Google AI Studio API key, entered in Settings.
 
 1. ~~Inventory + manual entry~~
 2. ~~Receipt scanning~~
-3. Meal templates (breakfast, shake + blender photo estimator, frozen-fruit reminder via WorkManager)
-4. Weekly planner (prefers expiring items, single-meal swaps)
-5. "Eating out today" shift with expiry check; shopping list = plan minus inventory
+3. ~~Meal templates (breakfast, shake + blender photo estimator, frozen-fruit reminder via WorkManager)~~
+4. ~~Meal planner (custom days, cooking days + leftovers, grocery trip, shopping list, single-dinner swaps)~~
+5. "Eating out today" shift with expiry check
 
 ## Status note
 
-The initial code was written without a compiler (no Android SDK on that machine), so the first
-Android Studio build may surface small compile errors to fix.
+The project builds and the unit tests pass from the CLI. No emulator/device has been available to
+Claude, so UI flows are compile-checked only. Room schema is at version 4 (v1→…→v4 are `AutoMigration`s).

@@ -1,5 +1,6 @@
 package app.shelflife.ui.inventory
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,12 +28,14 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,6 +44,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.shelflife.data.db.StorageLocation
 import app.shelflife.data.db.Units
 import app.shelflife.ui.common.BestByDatePickerDialog
+import app.shelflife.ui.common.FoodThumb
+import app.shelflife.ui.common.PhotoPickerSheet
 import app.shelflife.ui.common.formatDate
 import java.time.LocalDate
 
@@ -51,11 +56,12 @@ fun EditItemScreen(
     vm: EditItemViewModel = viewModel(factory = EditItemViewModel.Factory),
 ) {
     var pickingDate by remember { mutableStateOf(false) }
+    var pickingPhoto by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (vm.isNew) "Add item" else "Edit item") },
+                title = { Text(if (vm.isNewBatch) "Add batch" else if (vm.isNew) "Add item" else "Edit item") },
                 navigationIcon = {
                     IconButton(onClick = onDone) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -79,6 +85,12 @@ fun EditItemScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            vm.photoName?.let { photoName ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    FoodThumb(photoName, Modifier.clickable { pickingPhoto = true }, size = 72.dp)
+                    TextButton(onClick = { pickingPhoto = true }) { Text("Change photo") }
+                }
+            }
             OutlinedTextField(
                 value = vm.name,
                 onValueChange = { vm.name = it },
@@ -103,6 +115,19 @@ fun EditItemScreen(
                 Units.ALL.forEach { u ->
                     FilterChip(selected = vm.unit == u, onClick = { vm.unit = u }, label = { Text(u) })
                 }
+            }
+
+            if (Units.canHavePacks(vm.unit)) {
+                OutlinedTextField(
+                    value = vm.packSize,
+                    onValueChange = { vm.packSize = it },
+                    label = { Text("One container (optional)") },
+                    suffix = { Text(Units.smallUnit(vm.unit)) },
+                    supportingText = { Text("E.g. 150 for yogurts of 150 g, so meal plans use whole containers.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Text("Stored in", style = MaterialTheme.typography.labelLarge)
@@ -140,6 +165,9 @@ fun EditItemScreen(
         }
     }
 
+    if (pickingPhoto) {
+        vm.photoName?.let { PhotoPickerSheet(it, onDismiss = { pickingPhoto = false }) }
+    }
     if (pickingDate) {
         BestByDatePickerDialog(
             initial = vm.bestBy,

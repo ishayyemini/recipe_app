@@ -68,6 +68,7 @@ import app.shelflife.ui.common.BestByDatePickerDialog
 import app.shelflife.ui.common.daysUntil
 import app.shelflife.ui.common.describeDaysLeft
 import app.shelflife.ui.common.formatDate
+import app.shelflife.ui.common.formatQuantity
 import app.shelflife.util.ImageUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -256,6 +257,14 @@ private fun ReviewCard(
                     singleLine = true,
                     enabled = row.include,
                     modifier = Modifier.weight(1f),
+                )
+            }
+            row.packSize?.takeIf { row.include && row.unit == row.originalUnit }?.let { size ->
+                Text(
+                    "Containers of ${formatQuantity(size)} ${row.unit}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 48.dp),
                 )
             }
             row.originalName?.let {

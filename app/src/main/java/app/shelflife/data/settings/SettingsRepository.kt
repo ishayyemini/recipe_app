@@ -2,15 +2,18 @@ package app.shelflife.data.settings
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 
 data class AppSettings(
     /** Calories the meal plan should add up to per day (null = not set yet). */
@@ -21,6 +24,22 @@ data class AppSettings(
     val expiringSoonDays: Int = 3,
     /** Free-text rules passed to Gemini when planning, e.g. "No egg whites". */
     val dietRules: List<String> = emptyList(),
+    /** How many days a new meal plan covers by default. */
+    val planDays: Int = 4,
+    /** Weekdays you usually have time to cook dinner; prefilled when making a plan. */
+    val cookingDays: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
+    /** What you eat on a no-time day without leftovers, e.g. "Raw tofu with seaweed". Blank = let Gemini suggest. */
+    val noCookDinner: String = "",
+    /** Weekday of the usual big grocery trip, prefilled when making a plan (null = none). */
+    val groceryDay: DayOfWeek? = null,
+    /** Grams of fruit in a usual lunch shake, so plans can count it before shakes are logged. */
+    val shakeFruitGrams: Int? = null,
+    /** Evening notification when the freezer is running out of shake fruit. */
+    val fruitReminderEnabled: Boolean = false,
+    /** Hour of the day (0-23) the reminder check runs. */
+    val fruitReminderHour: Int = 20,
+    /** Remind when the frozen fruit left weighs less than this. */
+    val frozenFruitLowGrams: Int = 500,
     val geminiApiKey: String = "",
     val geminiModel: String = DEFAULT_MODEL,
 ) {
@@ -37,6 +56,14 @@ class SettingsRepository(private val context: Context) {
         val protein = intPreferencesKey("protein_target")
         val soonDays = intPreferencesKey("expiring_soon_days")
         val rules = stringPreferencesKey("diet_rules_json")
+        val planDays = intPreferencesKey("plan_days")
+        val cookingDays = stringPreferencesKey("cooking_days")
+        val noCookDinner = stringPreferencesKey("no_cook_dinner")
+        val groceryDay = stringPreferencesKey("grocery_day")
+        val shakeFruit = intPreferencesKey("shake_fruit_grams")
+        val fruitReminder = booleanPreferencesKey("fruit_reminder_enabled")
+        val fruitReminderHour = intPreferencesKey("fruit_reminder_hour")
+        val fruitLowGrams = intPreferencesKey("frozen_fruit_low_grams")
         val apiKey = stringPreferencesKey("gemini_api_key")
         val model = stringPreferencesKey("gemini_model")
     }
@@ -52,9 +79,23 @@ class SettingsRepository(private val context: Context) {
         dietRules = this[Keys.rules]
             ?.let { runCatching { Json.decodeFromString(rulesSerializer, it) }.getOrNull() }
             ?: emptyList(),
+        planDays = this[Keys.planDays] ?: 4,
+        // Stored as "MONDAY,TUESDAY"; an empty string means "no cooking days", a missing key means all.
+        cookingDays = this[Keys.cookingDays]
+            ?.split(',')?.mapNotNull { n -> DayOfWeek.entries.firstOrNull { it.name == n } }?.toSet()
+            ?: DayOfWeek.entries.toSet(),
+        noCookDinner = this[Keys.noCookDinner] ?: "",
+        groceryDay = this[Keys.groceryDay]?.let { n -> DayOfWeek.entries.firstOrNull { it.name == n } },
+        shakeFruitGrams = this[Keys.shakeFruit],
+        fruitReminderEnabled = this[Keys.fruitReminder] ?: false,
+        fruitReminderHour = this[Keys.fruitReminderHour] ?: 20,
+        frozenFruitLowGrams = this[Keys.fruitLowGrams] ?: 500,
         geminiApiKey = this[Keys.apiKey] ?: "",
         geminiModel = this[Keys.model]?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_MODEL,
     )
+
+    /** Changes some settings, keeping the rest as they are. */
+    suspend fun update(change: (AppSettings) -> AppSettings) = save(change(settings.first()))
 
     suspend fun save(s: AppSettings) {
         context.dataStore.edit { p ->
@@ -62,6 +103,14 @@ class SettingsRepository(private val context: Context) {
             if (s.proteinTarget != null) p[Keys.protein] = s.proteinTarget else p.remove(Keys.protein)
             p[Keys.soonDays] = s.expiringSoonDays
             p[Keys.rules] = Json.encodeToString(rulesSerializer, s.dietRules)
+            p[Keys.planDays] = s.planDays
+            p[Keys.cookingDays] = s.cookingDays.joinToString(",") { it.name }
+            p[Keys.noCookDinner] = s.noCookDinner.trim()
+            if (s.groceryDay != null) p[Keys.groceryDay] = s.groceryDay.name else p.remove(Keys.groceryDay)
+            if (s.shakeFruitGrams != null) p[Keys.shakeFruit] = s.shakeFruitGrams else p.remove(Keys.shakeFruit)
+            p[Keys.fruitReminder] = s.fruitReminderEnabled
+            p[Keys.fruitReminderHour] = s.fruitReminderHour
+            p[Keys.fruitLowGrams] = s.frozenFruitLowGrams
             p[Keys.apiKey] = s.geminiApiKey.trim()
             p[Keys.model] = s.geminiModel.trim()
         }
