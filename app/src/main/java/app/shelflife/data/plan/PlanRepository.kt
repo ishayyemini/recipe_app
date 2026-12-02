@@ -90,7 +90,8 @@ fun snapToPacks(days: List<DayPlan>, inventory: List<InventoryItem>): List<DayPl
     return days.map { day ->
         day.copy(
             dinner = day.dinner.copy(ingredients = day.dinner.ingredients.map(::snap)),
-            snacks = day.snacks.map { snap(it.toIngredient()).toSnack() },
+            // Amounts the user set themselves stay exactly as they are.
+            snacks = day.snacks.map { if (it.edited) it else snap(it.toIngredient()).toSnack() },
         )
     }
 }
@@ -183,6 +184,28 @@ class PlanRepository(
         return snapToPacks(swapped, context.inventory)
     }
 
+    /** Asks Gemini to fix the snacks Gemini chose on [date] (the user's own stay), if the day misses a target. */
+    suspend fun rebalance(request: PlanRequest, days: List<DayPlan>, date: LocalDate): List<DayPlan> {
+        val context = context()
+        return snapToPacks(planner.topUp(request, context, days, onlyDates = setOf(date)), context.inventory)
+    }
+
+    /** Size of one container of [name] in [unit], if it's a packaged food in the inventory (for stepping amounts). */
+    suspend fun containerSize(name: String, unit: String): Double? {
+        val item = Packs.packagedMatch(name, unit, inventoryDao.getAll()) ?: return null
+        return Units.convert(item.packSize ?: return null, item.unit, unit)
+    }
+
+    /** Sets (or removes, when [quantity] is null) a snack of the saved plan; it's the user's from then on. */
+    suspend fun editSavedSnack(dayId: Long, index: Int, quantity: Double?) {
+        val row = dao.getDay(dayId) ?: return
+        val day = row.toDayPlan().withSnack(index, quantity)
+        dao.updateDays(listOf(PlanDay.of(row.planId, day.date, day.dinner, day.snacks).copy(id = row.id)))
+    }
+
+    /** [rebalance] for the saved plan. */
+    suspend fun rebalanceSaved(planId: Long, date: LocalDate) = updateSaved(planId) { request, days -> rebalance(request, days, date) }
+
     /** Saves [days] as the plan, replacing the previous one. */
     suspend fun save(request: PlanRequest, days: List<DayPlan>): Long =
         dao.replaceWith(
@@ -196,10 +219,12 @@ class PlanRepository(
         ) { id -> days.map { PlanDay.of(id, it.date, it.dinner, it.snacks) } }
 
     /** Swaps one dinner of the saved plan. */
-    suspend fun swapSaved(planId: Long, date: LocalDate, hint: String) {
+    suspend fun swapSaved(planId: Long, date: LocalDate, hint: String) = updateSaved(planId) { request, days -> swap(request, days, date, hint) }
+
+    private suspend fun updateSaved(planId: Long, change: suspend (PlanRequest, List<DayPlan>) -> List<DayPlan>) {
         val plan = dao.getPlan(planId) ?: return
         val rows = dao.getDays(planId)
-        val updated = swap(plan.toRequest(), rows.map { it.toDayPlan() }, date, hint).associateBy { it.date }
+        val updated = change(plan.toRequest(), rows.map { it.toDayPlan() }).associateBy { it.date }
         dao.updateDays(rows.map { row -> updated[row.date]?.let { PlanDay.of(planId, it.date, it.dinner, it.snacks).copy(id = row.id) } ?: row })
     }
 }

@@ -42,7 +42,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.shelflife.data.db.MealType
 import app.shelflife.data.gemini.GeminiException
+import app.shelflife.data.gemini.TargetCheck
 import app.shelflife.data.plan.DayPlan
+import app.shelflife.data.plan.DayTargets
 import app.shelflife.data.plan.PlanDao
 import app.shelflife.data.plan.PlanRepository
 import app.shelflife.data.plan.toDayPlan
@@ -75,6 +77,30 @@ class PlanDayViewModel(savedState: SavedStateHandle, dao: PlanDao, private val p
 
     var swapping by mutableStateOf(false)
         private set
+    var rebalancing by mutableStateOf(false)
+        private set
+    var targets by mutableStateOf<DayTargets?>(null)
+        private set
+
+    init {
+        viewModelScope.launch { targets = plans.dayTargets() }
+    }
+
+    fun editSnack(index: Int, quantity: Double?) = viewModelScope.launch { plans.editSavedSnack(id, index, quantity) }
+
+    fun rebalance() {
+        val s = state.value ?: return
+        rebalancing = true
+        viewModelScope.launch {
+            try {
+                plans.rebalanceSaved(s.planId, s.day.date)
+            } catch (e: GeminiException) {
+                error = e.message
+            } finally {
+                rebalancing = false
+            }
+        }
+    }
     var error by mutableStateOf<String?>(null)
         private set
 
@@ -112,6 +138,7 @@ fun PlanDayScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var swapAsk by remember { mutableStateOf(false) }
+    var editingSnack by remember { mutableStateOf<Int?>(null) }
 
     Scaffold(
         topBar = {
@@ -128,7 +155,16 @@ fun PlanDayScreen(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    OutlinedButton(onClick = { swapAsk = true }, enabled = state != null && !vm.swapping) {
+                    val s = state
+                    val targets = vm.targets
+                    val off = s != null && targets != null &&
+                        TargetCheck.isOff(targets.total(s.day, s.all), targets.calorieTarget, targets.proteinTarget)
+                    if (off) {
+                        TextButton(onClick = vm::rebalance, enabled = !vm.rebalancing && !vm.swapping) {
+                            Text(if (vm.rebalancing) "Rebalancing…" else "Rebalance")
+                        }
+                    }
+                    OutlinedButton(onClick = { swapAsk = true }, enabled = state != null && !vm.swapping && !vm.rebalancing) {
                         Text(if (vm.swapping) "Swapping…" else "Swap dinner")
                     }
                     Button(onClick = { onLog(MealType.DINNER, vm.id, -1) }, enabled = state != null && !vm.swapping) {
@@ -144,7 +180,8 @@ fun PlanDayScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(s.day.dinner.title, style = MaterialTheme.typography.headlineSmall)
-            DinnerDetails(s.day, s.all)
+            vm.targets?.let { DayTotalLine(it, s.day, s.all) }
+            DinnerDetails(s.day, s.all, onEditSnack = { editingSnack = it })
             if (s.day.snacks.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     s.day.snacks.forEachIndexed { i, snack ->
@@ -155,6 +192,11 @@ fun PlanDayScreen(
         }
     }
 
+    editingSnack?.let { index ->
+        state?.day?.snacks?.getOrNull(index)?.let { snack ->
+            SnackEditDialog(snack, onDismiss = { editingSnack = null }, onSave = { q -> vm.editSnack(index, q) })
+        }
+    }
     if (swapAsk) {
         state?.let { s -> SwapDialog(s.day.dinner.title, onDismiss = { swapAsk = false }, onSwap = vm::swap) }
     }
@@ -162,7 +204,7 @@ fun PlanDayScreen(
         AlertDialog(
             onDismissRequest = vm::dismissError,
             confirmButton = { TextButton(onClick = vm::dismissError) { Text("OK") } },
-            title = { Text("Couldn't swap") },
+            title = { Text("Gemini couldn't do that") },
             text = { Text(message) },
         )
     }

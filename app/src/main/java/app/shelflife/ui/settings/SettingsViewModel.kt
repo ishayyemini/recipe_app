@@ -37,6 +37,7 @@ class SettingsViewModel(private val repo: SettingsRepository, private val appSco
     var cookingDays by mutableStateOf(DayOfWeek.entries.toSet())
     var noCookDinner by mutableStateOf("")
     var groceryDay by mutableStateOf<DayOfWeek?>(null)
+    var snackStyle by mutableStateOf("")
     var fruitReminder by mutableStateOf(false)
     var reminderHour by mutableStateOf("20")
     var fruitLowGrams by mutableStateOf("500")
@@ -54,6 +55,7 @@ class SettingsViewModel(private val repo: SettingsRepository, private val appSco
             cookingDays = s.cookingDays
             noCookDinner = s.noCookDinner
             groceryDay = s.groceryDay
+            snackStyle = s.snackStyle
             fruitReminder = s.fruitReminderEnabled
             reminderHour = s.fruitReminderHour.toString()
             fruitLowGrams = s.frozenFruitLowGrams.toString()
@@ -63,7 +65,7 @@ class SettingsViewModel(private val repo: SettingsRepository, private val appSco
 
             // Every field is read here, so any edit emits; wait for a pause in typing before saving.
             snapshotFlow { listOf(calories, protein, soonDays, rules.toList(), planDays, cookingDays, noCookDinner,
-                groceryDay, fruitReminder, reminderHour, fruitLowGrams, apiKey, model) }
+                groceryDay, snackStyle, fruitReminder, reminderHour, fruitLowGrams, apiKey, model) }
                 .drop(1)
                 .onEach { pending = true }
                 .debounce(500)
@@ -98,7 +100,7 @@ class SettingsViewModel(private val repo: SettingsRepository, private val appSco
     private fun snapshot(): (AppSettings) -> AppSettings {
         val calories = calories; val protein = protein; val soonDays = soonDays; val rules = rules.toList()
         val planDays = planDays; val cookingDays = cookingDays; val noCookDinner = noCookDinner
-        val groceryDay = groceryDay; val fruitReminder = fruitReminder; val reminderHour = reminderHour
+        val groceryDay = groceryDay; val snackStyle = snackStyle; val fruitReminder = fruitReminder; val reminderHour = reminderHour
         val fruitLowGrams = fruitLowGrams; val apiKey = apiKey; val model = model
         return { current ->
             current.copy(
@@ -110,6 +112,7 @@ class SettingsViewModel(private val repo: SettingsRepository, private val appSco
                 cookingDays = cookingDays,
                 noCookDinner = noCookDinner,
                 groceryDay = groceryDay,
+                snackStyle = snackStyle,
                 fruitReminderEnabled = fruitReminder,
                 fruitReminderHour = reminderHour.toIntOrNull()?.coerceIn(0, 23) ?: 20,
                 frozenFruitLowGrams = fruitLowGrams.toIntOrNull() ?: 500,

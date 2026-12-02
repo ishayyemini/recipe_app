@@ -79,8 +79,11 @@ the user's own Google AI Studio API key, entered in Settings.
   ingredients are deducted from the inventory.
 - **Lunch**: a protein shake that varies slightly. Planned feature: a photo "weight estimator" for
   the fruit in the blender, plus an evening reminder when frozen fruit is running low.
-- **Snacks**: fill the remaining protein and fruit/veg gaps with simple items (yogurt, fruit). No recipes.
-- **Dinner**: the main meal Gemini plans.
+- **Snacks**: small sides eaten with the lunch shake (e.g. a yogurt, a fruit, 1-2 veg; the user's own
+  description is the `snackStyle` setting). At most `PlanNormalizer.MAX_SNACKS` items, mainly for fruit/veg.
+  Never use snacks to make up protein or calories.
+- **Dinner**: the main meal Gemini plans, and where the protein comes from. When a day misses its targets,
+  `MealPlanner.topUp` (and the Rebalance button) fixes the dinner's amounts, not the snacks.
 
 ## Roadmap
 

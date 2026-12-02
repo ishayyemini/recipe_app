@@ -68,6 +68,25 @@ data class PlannedSnack(
     val fiveADayKind: FiveADayKind = FiveADayKind.NONE,
     /** 5 A Day portions in [quantity] (before the daily caps). */
     val fiveADay: Double = 0.0,
+    /** The user set this amount themselves, so Gemini keeps it as it is. */
+    val edited: Boolean = false,
+) {
+    /** The same snack in a different amount, with macros and 5 A Day following; marked as the user's. */
+    fun withQuantity(q: Double): PlannedSnack {
+        val f = q / quantity
+        return copy(quantity = q, calories = calories * f, protein = protein * f, fiveADay = fiveADay * f, edited = true)
+    }
+}
+
+/** [day] with snack [index] set to [quantity], or removed when [quantity] is null. */
+fun DayPlan.withSnack(index: Int, quantity: Double?): DayPlan = copy(
+    snacks = snacks.mapIndexedNotNull { i, snack ->
+        when {
+            i != index -> snack
+            quantity == null || quantity <= 0 -> null
+            else -> snack.withQuantity(quantity)
+        }
+    },
 )
 
 /** A saved plan: [days] consecutive days from [startDate], with an optional grocery trip. */

@@ -33,4 +33,21 @@ class SnapToPacksTest {
         assertEquals(450.0, snack.quantity, 1e-9)
         assertEquals(30.0 * 450, snack.calories, 1e-6)
     }
+
+    @Test
+    fun leavesSnacksTheUserSetAlone() {
+        val mine = dayWithSnack(400.0, "g").let { it.withSnack(0, 200.0) }
+        val snack = snapToPacks(listOf(mine), listOf(yogurt)).single().snacks.single()
+        assertEquals(200.0, snack.quantity, 1e-9)
+    }
+
+    @Test
+    fun editingASnackScalesItAndMarksItAsTheUsers() {
+        val day = dayWithSnack(300.0, "g").withSnack(0, 150.0)
+        val snack = day.snacks.single()
+        assertEquals(150.0, snack.quantity, 1e-9)
+        assertEquals(30.0 * 150, snack.calories, 1e-6)
+        assertEquals(true, snack.edited)
+        assertEquals(0, dayWithSnack(300.0, "g").withSnack(0, null).snacks.size)
+    }
 }

@@ -222,6 +222,7 @@ private fun Hint(text: String) {
 private fun ReviewContent(vm: NewPlanViewModel) {
     var open by remember { mutableStateOf<DayPlan?>(null) }
     var swapAsk by remember { mutableStateOf<DayPlan?>(null) }
+    var editingSnack by remember { mutableStateOf<Pair<LocalDate, Int>?>(null) }
     val shopping = vm.shopping
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -239,6 +240,8 @@ private fun ReviewContent(vm: NewPlanViewModel) {
                 swapping = vm.swapping == day.date,
                 onOpen = { open = day },
                 onSwap = { swapAsk = day },
+                rebalancing = vm.rebalancing == day.date,
+                onRebalance = { vm.rebalance(day.date) },
             )
         }
         item {
@@ -268,9 +271,14 @@ private fun ReviewContent(vm: NewPlanViewModel) {
             ) {
                 Text(formatDate(current.date), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(current.dinner.title, style = MaterialTheme.typography.titleLarge)
-                DinnerDetails(current, vm.draft)
+                vm.targets?.let { DayTotalLine(it, current, vm.draft) }
+                DinnerDetails(current, vm.draft, onEditSnack = { i -> editingSnack = current.date to i })
             }
         }
+    }
+    editingSnack?.let { (date, index) ->
+        val snack = vm.draft.firstOrNull { it.date == date }?.snacks?.getOrNull(index) ?: return@let
+        SnackEditDialog(snack, onDismiss = { editingSnack = null }, onSave = { q -> vm.editSnack(date, index, q) })
     }
     swapAsk?.let { day ->
         SwapDialog(day.dinner.title, onDismiss = { swapAsk = null }, onSwap = { hint -> vm.swap(day.date, hint) })

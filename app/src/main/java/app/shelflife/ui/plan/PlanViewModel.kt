@@ -84,6 +84,24 @@ class PlanViewModel(private val dao: PlanDao, private val plans: PlanRepository)
         }
     }
 
+    var rebalancing by mutableStateOf<LocalDate?>(null)
+        private set
+
+    fun rebalance(date: LocalDate) {
+        val plan = state.value.plan ?: return
+        if (rebalancing != null || swapping != null) return
+        rebalancing = date
+        viewModelScope.launch {
+            try {
+                plans.rebalanceSaved(plan.id, date)
+            } catch (e: GeminiException) {
+                error = e.message
+            } finally {
+                rebalancing = null
+            }
+        }
+    }
+
     fun toggle(line: ShoppingLine) = viewModelScope.launch {
         val plan = state.value.plan ?: return@launch
         if (line.key in state.value.checked) dao.uncheck(plan.id, line.key) else dao.check(ShoppingCheck(plan.id, line.key))

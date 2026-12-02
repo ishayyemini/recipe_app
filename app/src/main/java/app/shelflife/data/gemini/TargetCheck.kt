@@ -31,6 +31,15 @@ data class TargetGap(val total: DayTotal, val calorieTarget: Int?, val proteinTa
     }
 }
 
+/** What one dinner portion should come to so its day fits (null = no target set). */
+data class DinnerNeed(val calories: Double?, val protein: Double?, val fiveADay: Double) {
+    fun describe(): String = listOfNotNull(
+        calories?.let { "about ${it.roundToInt()} kcal" },
+        protein?.let { "at least ${it.roundToInt()} g protein" },
+        fiveADay.takeIf { it > 0 }?.let { "${formatPortions(it)} portions of fruit/veg" },
+    ).joinToString(", ").ifEmpty { "whatever is reasonable" }
+}
+
 /** Checks a planned day (with the fixed meals) against the user's targets and 5 A Day. */
 object TargetCheck {
     fun total(day: DayPlan, all: List<DayPlan>, context: PlanContext): DayTotal {

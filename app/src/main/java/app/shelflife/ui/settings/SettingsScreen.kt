@@ -142,6 +142,14 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel(factory = SettingsViewModel
                 supportingText = { Text("Leave empty to let Gemini suggest something quick.") },
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = vm.snackStyle,
+                onValueChange = { vm.snackStyle = it },
+                label = { Text("Snacks (with the lunch shake)") },
+                placeholder = { Text("e.g. 1 yogurt, 1 fruit, 1-2 veg, maybe some edamame") },
+                supportingText = { Text("Snacks stay small; the protein goes into dinner.") },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Text("Usual grocery trip", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = vm.groceryDay == null, onClick = { vm.groceryDay = null }, label = { Text("None") })

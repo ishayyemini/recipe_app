@@ -32,6 +32,8 @@ data class AppSettings(
     val cookingDays: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
     /** What you eat on a no-time day without leftovers, e.g. "Raw tofu with seaweed". Blank = let Gemini suggest. */
     val noCookDinner: String = "",
+    /** What snacks look like, in the user's words (they're eaten with the lunch shake). Blank = a sensible default. */
+    val snackStyle: String = "",
     /** Weekday of the usual big grocery trip, prefilled when making a plan (null = none). */
     val groceryDay: DayOfWeek? = null,
     /** Grams of fruit in a usual lunch shake, so plans can count it before shakes are logged. */
@@ -62,6 +64,7 @@ class SettingsRepository(private val context: Context) {
         val cookingDays = stringPreferencesKey("cooking_days")
         val noCookDinner = stringPreferencesKey("no_cook_dinner")
         val groceryDay = stringPreferencesKey("grocery_day")
+        val snackStyle = stringPreferencesKey("snack_style")
         val shakeFruit = intPreferencesKey("shake_fruit_grams")
         val fruitReminder = booleanPreferencesKey("fruit_reminder_enabled")
         val fruitReminderHour = intPreferencesKey("fruit_reminder_hour")
@@ -87,6 +90,7 @@ class SettingsRepository(private val context: Context) {
             ?.split(',')?.mapNotNull { n -> DayOfWeek.entries.firstOrNull { it.name == n } }?.toSet()
             ?: DayOfWeek.entries.toSet(),
         noCookDinner = this[Keys.noCookDinner] ?: "",
+        snackStyle = this[Keys.snackStyle] ?: "",
         groceryDay = this[Keys.groceryDay]?.let { n -> DayOfWeek.entries.firstOrNull { it.name == n } },
         shakeFruitGrams = this[Keys.shakeFruit],
         fruitReminderEnabled = this[Keys.fruitReminder] ?: false,
@@ -110,6 +114,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.planDays] = s.planDays
             p[Keys.cookingDays] = s.cookingDays.joinToString(",") { it.name }
             p[Keys.noCookDinner] = s.noCookDinner.trim()
+            p[Keys.snackStyle] = s.snackStyle.trim()
             if (s.groceryDay != null) p[Keys.groceryDay] = s.groceryDay.name else p.remove(Keys.groceryDay)
             if (s.shakeFruitGrams != null) p[Keys.shakeFruit] = s.shakeFruitGrams else p.remove(Keys.shakeFruit)
             p[Keys.fruitReminder] = s.fruitReminderEnabled

@@ -1,6 +1,15 @@
 package app.shelflife.ui.plan
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import app.shelflife.ShelfLifeApp
+import app.shelflife.data.plan.PlannedSnack
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -85,7 +94,10 @@ fun DayCard(
     swapping: Boolean,
     onOpen: () -> Unit,
     onSwap: () -> Unit,
+    rebalancing: Boolean = false,
+    onRebalance: (() -> Unit)? = null,
 ) {
+    val off = targets != null && targets.total(day, all).let { TargetCheck.isOff(it, targets.calorieTarget, targets.proteinTarget) }
     val portion = dinnerPortion(day, all)
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -114,7 +126,12 @@ fun DayCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onSwap, enabled = !swapping) {
+                if (off && onRebalance != null) {
+                    TextButton(onClick = onRebalance, enabled = !rebalancing && !swapping) {
+                        Text(if (rebalancing) "Rebalancing…" else "Rebalance")
+                    }
+                }
+                TextButton(onClick = onSwap, enabled = !swapping && !rebalancing) {
                     if (swapping) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
@@ -130,7 +147,7 @@ fun DayCard(
 
 /** The full recipe: ingredients with where they come from, steps, and the day's snacks. */
 @Composable
-fun DinnerDetails(day: DayPlan, all: List<DayPlan>) {
+fun DinnerDetails(day: DayPlan, all: List<DayPlan>, onEditSnack: ((Int) -> Unit)? = null) {
     val dinner = day.dinner
     val source = if (dinner.type == DinnerType.LEFTOVERS) all.firstOrNull { it.date.toString() == dinner.leftoversFrom }?.dinner else null
     val portion = dinnerPortion(day, all)
@@ -176,11 +193,22 @@ fun DinnerDetails(day: DayPlan, all: List<DayPlan>) {
         }
         if (day.snacks.isNotEmpty()) {
             Text("Snacks", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            day.snacks.forEach { snack ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (onEditSnack != null) {
+                Text(
+                    "Tap a snack to change its amount. Snacks you change stay as you set them.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            day.snacks.forEachIndexed { index, snack ->
+                Row(
+                    modifier = if (onEditSnack != null) Modifier.fillMaxWidth().clickable { onEditSnack(index) } else Modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     FoodThumb(snack.name, size = 36.dp)
                     Column(Modifier.weight(1f)) {
-                        Text("${snack.name} · ${formatAmount(roundNicely(snack.quantity), snack.unit)}")
+                        Text("${snack.name} · ${formatAmount(roundNicely(snack.quantity), snack.unit)}" + if (snack.edited) " (your amount)" else "")
                         Text(
                             formatMacros(snack.calories, snack.protein, estimated = true),
                             style = MaterialTheme.typography.bodySmall,
@@ -237,5 +265,65 @@ fun SwapDialog(title: String, onDismiss: () -> Unit, onSwap: (hint: String) -> U
             }) { Text("Swap") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Change a planned snack's amount (by whole containers for packaged foods), or remove it. */
+@Composable
+fun SnackEditDialog(snack: PlannedSnack, onDismiss: () -> Unit, onSave: (quantity: Double?) -> Unit) {
+    val plans = (LocalContext.current.applicationContext as ShelfLifeApp).container.plans
+    val container by produceState<Double?>(null, snack) { value = plans.containerSize(snack.name, snack.unit) }
+    var text by remember { mutableStateOf(formatQuantity(roundNicely(snack.quantity))) }
+    val quantity = text.toDoubleOrNull()?.takeIf { it > 0 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(snack.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    container?.let { step ->
+                        IconButton(onClick = { text = formatQuantity(roundNicely(((quantity ?: 0.0) - step).coerceAtLeast(step))) }) {
+                            Icon(Icons.Filled.Remove, contentDescription = "One container less")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        suffix = { Text(snack.unit) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    container?.let { step ->
+                        IconButton(onClick = { text = formatQuantity(roundNicely((quantity ?: 0.0) + step)) }) {
+                            Icon(Icons.Filled.Add, contentDescription = "One container more")
+                        }
+                    }
+                }
+                container?.let {
+                    Text(
+                        "1 container = ${formatAmount(roundNicely(it), snack.unit)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = quantity != null, onClick = {
+                onSave(quantity)
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    onSave(null)
+                    onDismiss()
+                }) { Text("Remove") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
     )
 }

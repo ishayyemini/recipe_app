@@ -4,9 +4,12 @@ import app.shelflife.data.db.InventoryItem
 import app.shelflife.data.db.Units
 import app.shelflife.data.meals.FiveADay
 import app.shelflife.data.meals.FiveADayKind
+import app.shelflife.data.meals.InventoryMatcher
 import app.shelflife.data.meals.Packs
+import app.shelflife.data.meals.formatPortions
 import app.shelflife.data.plan.DayPlan
 import app.shelflife.data.plan.DinnerType
+import app.shelflife.data.plan.dinnerPortion
 import app.shelflife.data.plan.PlannedDinner
 import app.shelflife.data.plan.PlannedIngredient
 import app.shelflife.data.plan.PlannedSnack
@@ -56,10 +59,15 @@ private data class RawPlan(val days: List<RawDay> = emptyList())
 internal data class RawDay(val date: String = "", val dinner: RawDinner = RawDinner(), val snacks: List<RawItem> = emptyList())
 
 @Serializable
-private data class RawTopUp(val days: List<RawSnacks> = emptyList())
+private data class RawFixes(val dishes: List<RawDishFix> = emptyList())
 
 @Serializable
-private data class RawSnacks(val date: String = "", val snacks: List<RawItem> = emptyList())
+private data class RawDishFix(
+    val date: String = "",
+    val ingredients: List<RawItem> = emptyList(),
+    val steps: List<String> = emptyList(),
+    val extraSnack: RawItem? = null,
+)
 
 @Serializable
 private data class RawSwap(val dinner: RawDinner = RawDinner())
@@ -88,6 +96,9 @@ internal data class RawItem(
 
 /** Turns Gemini's answer into a consistent plan, fixing what it commonly gets wrong. */
 internal object PlanNormalizer {
+    /** Snacks are small sides with the lunch shake, never a second meal. */
+    const val MAX_SNACKS = 4
+
     fun item(raw: RawItem, date: LocalDate, trip: LocalDate?): PlannedIngredient? {
         if (raw.name.isBlank() || raw.quantity <= 0) return null
         var source = Source.entries.firstOrNull { it.name == raw.source } ?: Source.INVENTORY
@@ -133,7 +144,7 @@ internal object PlanNormalizer {
             DayPlan(
                 date = date,
                 dinner = dinner(day.dinner, date, request.groceryTrip, cooked),
-                snacks = day.snacks.mapNotNull { item(it, date, request.groceryTrip)?.toSnack() },
+                snacks = day.snacks.mapNotNull { item(it, date, request.groceryTrip)?.toSnack() }.take(MAX_SNACKS),
             )
         }
         return fixPortions(days)
@@ -192,8 +203,16 @@ class MealPlanner(private val gemini: GeminiClient) {
 
     private val swapSchema = Schema.obj("dinner" to dinnerSchema)
 
-    private val topUpSchema = Schema.obj(
-        "days" to Schema.arr(Schema.obj("date" to Schema.str("yyyy-MM-dd"), "snacks" to Schema.arr(itemSchema))),
+    private val fixSchema = Schema.obj(
+        "dishes" to Schema.arr(
+            Schema.obj(
+                "date" to Schema.str("yyyy-MM-dd of the day the dish is made"),
+                "ingredients" to Schema.arr(itemSchema),
+                "steps" to Schema.arr(Schema.str()),
+                "extraSnack" to itemSchema,
+                optional = setOf("extraSnack"),
+            ),
+        ),
     )
 
     suspend fun plan(request: PlanRequest, context: PlanContext): List<DayPlan> {
@@ -230,6 +249,7 @@ class MealPlanner(private val gemini: GeminiClient) {
 
             |I want a different dinner on ${describe(date)} instead of "${current.title}". Suggest something clearly
             |different from the other dinners. $rules
+            |${dinnerTarget(days.first { it.date == date }, days, context)}
             |${if (hint.isNotBlank()) "What I'd like: ${hint.trim()}" else ""}
         """.trimMargin()
         val raw = gemini.generateJson(prompt, swapSchema, temperature = 0.9)
@@ -252,37 +272,83 @@ class MealPlanner(private val gemini: GeminiClient) {
     }
 
     /**
-     * Gemini's arithmetic isn't reliable, so check each day ourselves and ask it once to redo the
-     * snacks of the days that miss the targets, telling it the exact gap.
+     * Gemini's arithmetic isn't reliable, so check each day ourselves and ask it once to fix the dinners
+     * of the days that miss, telling it what one portion has to come to. The protein goes into dinner;
+     * snacks stay small (at most one fruit or vegetable may be added when 5 A Day is still short).
      */
-    suspend fun topUp(request: PlanRequest, context: PlanContext, days: List<DayPlan>): List<DayPlan> {
-        val gaps = days.mapNotNull { day -> TargetCheck.gap(day, days, context)?.let { day to it } }
-        if (gaps.isEmpty()) return days
-        val dayLines = gaps.joinToString("\n") { (day, gap) ->
-            val snacks = day.snacks.joinToString(", ") { "${it.name} ${formatQuantity(it.quantity)} ${it.unit}" }.ifEmpty { "none" }
-            "- ${describe(day.date)}: dinner \"${day.dinner.title}\"; snacks: $snacks. ${gap.describe()}"
+    suspend fun topUp(
+        request: PlanRequest,
+        context: PlanContext,
+        days: List<DayPlan>,
+        onlyDates: Set<LocalDate>? = null,
+    ): List<DayPlan> {
+        val offDays = days
+            .filter { onlyDates == null || it.date in onlyDates }
+            .filter { TargetCheck.gap(it, days, context) != null }
+        if (offDays.isEmpty()) return days
+        // Leftovers are fixed by changing the dish on the day it's cooked.
+        val dishes = offDays.mapNotNull { day ->
+            if (day.dinner.type == DinnerType.LEFTOVERS) days.firstOrNull { it.date.toString() == day.dinner.leftoversFrom } else day
+        }.distinctBy { it.date }
+        if (dishes.isEmpty()) return days
+
+        val dishLines = dishes.joinToString("\n") { dish ->
+            val eaters = days.filter { it.date == dish.date || it.dinner.leftoversFrom == dish.date.toString() }
+            val need = eaters.map { dinnerNeed(it, days, context) }.maxBy { it.protein ?: 0.0 }
+            val now = dinnerPortion(dish, days)
+            val ingredients = dish.dinner.ingredients.joinToString("; ") {
+                "${it.name} ${formatQuantity(it.quantity)} ${it.unit} (${it.calories.roundToInt()} kcal, ${it.protein.roundToInt()} g protein)"
+            }
+            "- ${describe(dish.date)}: \"${dish.dinner.title}\", ${dish.dinner.portions} portion(s). Ingredients for all portions: " +
+                "$ingredients. One portion now: ${now.calories.roundToInt()} kcal, ${now.protein.roundToInt()} g protein. " +
+                "ONE portion should be: ${need.describe()}."
         }
         val prompt = """
             |${background(request, context)}
 
-            |I added up this plan's days myself (fixed meals + one dinner portion + snacks). Trust these numbers:
-            |$dayLines
+            |I checked these dinners against my targets myself (after the fixed meals and that day's snacks). Trust these numbers:
+            |$dishLines
 
-            |Rewrite the snacks of exactly these days so each day hits its targets. Keep the dinners. Simple foods
-            |only; protein-rich options like cottage cheese, Greek yogurt, skyr, tofu, eggs, tuna or a second shake
-            |scoop are fine. Prefer what I have.
+            |Fix each dish so ONE portion meets its target. Keep it the same dish and the same number of portions.
+            |For protein, use more of its protein ingredient or add one that suits the dish and my rules (tofu, tempeh,
+            |lentils, beans, chicken, fish, eggs, cheese...). Adjust starch or fat for calories, and add vegetables if
+            |fruit/veg is short. List the ingredients for ALL portions and update the steps. Don't add snacks for protein;
+            |only if fruit/veg is still short after dinner may you add one small fruit or vegetable as extraSnack.
         """.trimMargin()
-        val raw = gemini.generateJson(prompt, topUpSchema, temperature = 0.4)
-        val answer = runCatching { json.decodeFromString(RawTopUp.serializer(), raw) }
+        val raw = gemini.generateJson(prompt, fixSchema, temperature = 0.4)
+        val answer = runCatching { json.decodeFromString(RawFixes.serializer(), raw) }
             .getOrElse { throw GeminiException("Couldn't understand Gemini's answer. Try again.") }
-        val fixed = answer.days.associateBy { runCatching { LocalDate.parse(it.date.trim()) }.getOrNull() }
-        val short = gaps.map { it.first.date }.toSet()
+        val fixes = answer.dishes.associateBy { runCatching { LocalDate.parse(it.date.trim()) }.getOrNull() }
+        val dishDates = dishes.map { it.date }.toSet()
+
         return days.map { day ->
-            val snacks = fixed[day.date]?.snacks?.takeIf { day.date in short } ?: return@map day
-            day.copy(
-                snacks = snacks.mapNotNull { PlanNormalizer.item(it, day.date, request.groceryTrip)?.toSnack() },
-            )
+            val fix = fixes[day.date]?.takeIf { day.date in dishDates } ?: return@map day
+            val ingredients = fix.ingredients.mapNotNull { PlanNormalizer.item(it, day.date, request.groceryTrip) }
+            val dinner = if (ingredients.isEmpty()) day.dinner
+            else day.dinner.copy(ingredients = ingredients, steps = fix.steps.filter { it.isNotBlank() }.ifEmpty { day.dinner.steps })
+            val extra = fix.extraSnack
+                ?.let { PlanNormalizer.item(it, day.date, request.groceryTrip)?.toSnack() }
+                ?.takeIf { it.fiveADayKind == FiveADayKind.FRUIT_VEG && day.snacks.size < PlanNormalizer.MAX_SNACKS }
+                ?.takeIf { new -> day.snacks.none { InventoryMatcher.words(it.name) == InventoryMatcher.words(new.name) } }
+            day.copy(dinner = dinner, snacks = day.snacks + listOfNotNull(extra))
         }
+    }
+
+    /** What one dinner portion should come to so [day] fits, given the fixed meals and that day's snacks. */
+    private fun dinnerNeed(day: DayPlan, all: List<DayPlan>, c: PlanContext): DinnerNeed {
+        val withoutDinner = TargetCheck.total(day.copy(dinner = PlannedDinner("", DinnerType.NO_COOK)), all, c)
+        return DinnerNeed(
+            calories = c.settings.calorieTarget?.let { (it - withoutDinner.calories).coerceAtLeast(0.0) },
+            protein = c.settings.proteinTarget?.let { (it - withoutDinner.protein).coerceAtLeast(0.0) },
+            fiveADay = (FiveADay.TARGET - withoutDinner.fiveADay).coerceAtLeast(0.0),
+        )
+    }
+
+    /** The swap request's note on that day's snacks and what one dinner portion must come to. */
+    private fun dinnerTarget(day: DayPlan, all: List<DayPlan>, c: PlanContext): String {
+        val snacks = day.snacks.joinToString(", ") { "${it.name} ${formatQuantity(it.quantity)} ${it.unit}" }
+        val snackLine = if (snacks.isEmpty()) "That day has no snacks." else "That day's snacks stay as they are: $snacks."
+        return "$snackLine So that the day fits, ONE portion of this dinner should be: ${dinnerNeed(day, all, c).describe()}."
     }
 
     private fun describe(date: LocalDate) = "$date (${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)})"
@@ -311,6 +377,12 @@ class MealPlanner(private val gemini: GeminiClient) {
             val fruitVeg = it.fiveADay?.let { p -> ", ${formatQuantity(Math.round(p * 10) / 10.0)} portions of fruit/veg" } ?: ""
             "- ${it.label}: about ${it.calories.roundToInt()} kcal, ${it.protein.roundToInt()} g protein$fruitVeg (${it.summary})"
         }
+        val dinnerProtein = s.proteinTarget?.let { target ->
+            val left = target - fixedProtein
+            " One dinner portion must give at least ${(left * 0.8).roundToInt()} g protein (most of the ${left.roundToInt()} g " +
+                "still needed after the fixed meals), so size its protein source generously."
+        } ?: ""
+        val snackStyle = s.snackStyle.trim().ifBlank { "a few small things, like a yogurt, a piece of fruit and a vegetable or two" }
         val rules = if (s.dietRules.isEmpty()) "- (none)" else s.dietRules.joinToString("\n") { "- $it" }
         val noCook = if (s.noCookDinner.isNotBlank()) {
             "My usual no-cook dinner is: ${s.noCookDinner.trim()}. Use it (with sensible amounts) unless that would break a rule."
@@ -347,8 +419,9 @@ class MealPlanner(private val gemini: GeminiClient) {
             |${FiveADay.RULES}
             |Count each day's portions, including the fixed meals, and reach at least ${FiveADay.TARGET}.
 
-            |Dinner is the main meal. Snacks are simple foods, no recipes (yogurt, cottage cheese, fruit, vegetables,
-            |nuts), 1-3 a day, chosen to fill what's left of the protein target and of the rules (e.g. fruit and veg portions).
+            |Dinner is the main meal and where the protein comes from.$dinnerProtein
+            |Snacks are eaten alongside the lunch shake: $snackStyle. At most ${PlanNormalizer.MAX_SNACKS} small items, no
+            |recipes. They're mainly for fruit and vegetables, never a way to make up protein or calories; that's dinner's job.
 
             |Cooking:
             |- On a day with time to cook, dinner is type COOK. It may make 2-3 portions so that the next days without time

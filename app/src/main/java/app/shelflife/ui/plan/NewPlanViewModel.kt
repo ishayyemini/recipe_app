@@ -14,6 +14,7 @@ import app.shelflife.data.plan.DayTargets
 import app.shelflife.data.plan.PlanDao
 import app.shelflife.data.plan.PlanRepository
 import app.shelflife.data.plan.ShoppingList
+import app.shelflife.data.plan.withSnack
 import app.shelflife.data.settings.SettingsRepository
 import app.shelflife.ui.container
 import kotlinx.coroutines.flow.first
@@ -123,6 +124,28 @@ class NewPlanViewModel(
                 swapping = null
             }
         }
+    }
+
+    var rebalancing by mutableStateOf<LocalDate?>(null)
+        private set
+
+    fun rebalance(date: LocalDate) {
+        if (rebalancing != null || swapping != null) return
+        rebalancing = date
+        viewModelScope.launch {
+            try {
+                draft = plans.rebalance(request, draft, date)
+            } catch (e: GeminiException) {
+                error = e.message
+            } finally {
+                rebalancing = null
+            }
+        }
+    }
+
+    /** Sets (or removes, when null) a snack's amount; it stays as the user set it. */
+    fun editSnack(date: LocalDate, index: Int, quantity: Double?) {
+        draft = draft.map { if (it.date == date) it.withSnack(index, quantity) else it }
     }
 
     fun save(onDone: () -> Unit) = viewModelScope.launch {

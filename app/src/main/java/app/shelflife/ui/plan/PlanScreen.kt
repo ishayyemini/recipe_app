@@ -100,7 +100,7 @@ fun PlanScreen(
         AlertDialog(
             onDismissRequest = vm::dismissError,
             confirmButton = { TextButton(onClick = vm::dismissError) { Text("OK") } },
-            title = { Text("Couldn't swap") },
+            title = { Text("Gemini couldn't do that") },
             text = { Text(message) },
         )
     }
@@ -148,6 +148,8 @@ private fun PlanTab(state: PlanUiState, vm: PlanViewModel, onOpenDay: (Long) -> 
                 swapping = vm.swapping == day.date,
                 onOpen = { onOpenDay(id) },
                 onSwap = { swapAsk = day },
+                rebalancing = vm.rebalancing == day.date,
+                onRebalance = { vm.rebalance(day.date) },
             )
         }
     }

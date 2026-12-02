@@ -61,4 +61,12 @@ class PlanNormalizerTest {
     fun missingDaysAreAnError() {
         PlanNormalizer.plan(listOf(day(d1, RawDinner(title = "A"))), PlanRequest(listOf(d1, d2), emptySet(), null))
     }
+
+    @Test
+    fun snacksAreCappedToAFewSmallItems() {
+        val many = (1..7).map { RawItem(name = "Snack $it", quantity = 100.0, unit = "g") }
+        val raw = listOf(RawDay(date = d1.toString(), dinner = RawDinner(title = "A"), snacks = many))
+        val plan = PlanNormalizer.plan(raw, PlanRequest(listOf(d1), setOf(d1), null))
+        assertEquals(PlanNormalizer.MAX_SNACKS, plan.single().snacks.size)
+    }
 }
